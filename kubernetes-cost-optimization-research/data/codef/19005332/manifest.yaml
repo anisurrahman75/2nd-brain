@@ -1,0 +1,13 @@
+{
+  "title": "CODEF worker resource demand",
+  "release": "19005332",
+  "license": "cc-by-4.0",
+  "citation": "https://doi.org/10.5281/zenodo.19005332",
+  "files": [
+    {
+      "path": "raw/codef.tgz",
+      "url": "https://zenodo.org/api/records/19005332/files/edge-cloud-infrastructure-codef.tgz/content",
+      "md5": "d5c3fb5b1d1ad187f92e84dd82433e52"
+    }
+  ]
+}

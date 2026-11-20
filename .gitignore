@@ -88,3 +88,5 @@ terraform.tfvars
 *.blg
 
 resume/v1/*.pdf
+# Local Git worktrees
+/.worktrees/

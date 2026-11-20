@@ -1,0 +1,18 @@
+{
+  "title": "KubeWatch multi-level Kubernetes monitoring dataset",
+  "release": "20095271",
+  "license": "Apache-2.0",
+  "citation": "https://doi.org/10.5281/zenodo.20095271",
+  "files": [
+    {
+      "path": "raw/kubewatch-node.zip",
+      "url": "https://zenodo.org/api/records/20095271/files/node.zip/content",
+      "md5": "0749d7f7dcc9a838fbde25db2deb6317"
+    },
+    {
+      "path": "raw/kubewatch-pod.zip",
+      "url": "https://zenodo.org/api/records/20095271/files/pod.zip/content",
+      "md5": "fb4c6dbff8cccb08e7973fd0669fd661"
+    }
+  ]
+}

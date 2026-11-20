@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: steady-http
+  namespace: cost-research
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: steady-http
+  template:
+    metadata:
+      labels:
+        app: steady-http
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: server
+          image: busybox:1.36
+          command: [sh, -ec, 'mkdir -p /www; dd if=/dev/zero of=/www/index.html bs=1024 count=32; exec httpd -f -p 8080 -h /www']
+          resources:
+            requests:
+              cpu: 100m
+              memory: 32Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: steady-http
+  namespace: cost-research
+spec:
+  selector:
+    app: steady-http
+  ports:
+    - port: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: steady-client
+  namespace: cost-research
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: steady-client
+  template:
+    metadata:
+      labels:
+        app: steady-client
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: client
+          image: busybox:1.36
+          command: [sh, -c, 'while true; do wget -q -T 3 -O /dev/null http://steady-http:8080/ || echo request-failed; sleep 2; done']
+          resources:
+            requests:
+              cpu: 100m
+              memory: 32Mi

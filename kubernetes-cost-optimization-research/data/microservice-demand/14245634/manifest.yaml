@@ -1,0 +1,13 @@
+{
+  "title": "A trace of microservice time, call rate, and number of replicas",
+  "release": "14245634",
+  "license": "cc-by-4.0",
+  "citation": "https://doi.org/10.5281/zenodo.14245634",
+  "files": [
+    {
+      "path": "raw/zenodo-demand.csv",
+      "url": "https://zenodo.org/api/records/14245634/files/dataset-replica-mcr-mt.csv/content",
+      "md5": "148f0b2c9fc14bf65a25ae8d7ef3786b"
+    }
+  ]
+}
