@@ -1,0 +1,12 @@
+{
+  "release": "e558447ab6590b473df453e045cdab38b10f7693",
+  "repository_license": "Apache-2.0",
+  "license_url": "https://raw.githubusercontent.com/netobserv/flowlogs-pipeline/e558447ab6590b473df453e045cdab38b10f7693/LICENSE",
+  "files": [
+    {
+      "path": "raw/ocp-ipfix-flowlogs.json",
+      "url": "https://raw.githubusercontent.com/netobserv/flowlogs-pipeline/e558447ab6590b473df453e045cdab38b10f7693/hack/examples/ocp-ipfix-flowlogs.json",
+      "sha256": "b412f29dd40a34ca24fed5b6f10af70469b9a1dc2afa5c1aba19601aa46a746d"
+    }
+  ]
+}

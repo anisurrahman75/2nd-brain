@@ -5,3 +5,4 @@ Keep each release manifest in Git. Store the corresponding bytes under its ignor
 - [CODEF worker resource demand](codef/19005332/README.md) — Controlled Kubernetes worker CPU and memory runs. Measure cadence from each series. The backtest selects CPU CSVs with Time and Idle.
 - [KubeWatch multi-level Kubernetes monitoring dataset](kubewatch/20095271/README.md) — Processed node and pod arrays contain timestamps, normalized features and anomaly labels. Confirm feature units before applying sizing rules.
 - [A trace of microservice time, call rate, and number of replicas](microservice-demand/14245634/README.md) — Headerless seven-column Alibaba-derived trace. Service call rates can drive synthetic load. Converting calls to bytes requires a measured payload size.
+- [NetObserv OpenShift flow sample](netobserv/e558447ab659/README.md) — Pod-pair identity and byte aggregation fixture.
