@@ -26,11 +26,7 @@ if [[ -s "$state/routing-result.md" ]]; then
     printf '\n\n' >> "$pending/materials/experimental_log.md"
     cat "$state/routing-result.md" >> "$pending/materials/experimental_log.md"
 fi
-cp "$project/paper/draft.md" "$pending/materials/idea_sparse.md"
-if [[ -f "$project/research/reports/Public datasets for Kubernetes cost.md" ]]; then
-    printf '\n\n# Dataset and experiment planning notes\n\n' >> "$pending/materials/idea_sparse.md"
-    cat "$project/research/reports/Public datasets for Kubernetes cost.md" >> "$pending/materials/idea_sparse.md"
-fi
+cat "$project/paper/draft.md" "$project/research/design/paper-algorithm-plan.md" > "$pending/materials/idea_sparse.md"
 ln -s "$pending" "$pending/latest-link"
 mv -Tf "$pending/latest-link" "$state/latest"
 printf 'Updated research evidence at %s\n' "$state/latest"
