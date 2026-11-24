@@ -1,6 +1,6 @@
-# Kubernetes cost optimization research
+# Workload forecasting for Kubernetes cost optimization
 
-The [paper draft](paper/draft.md) and [public dataset report](<research/reports/Public datasets for Kubernetes cost.md>) describe the study. The prototype has three pieces.
+The paper asks whether pod traffic improves forecasts of when a workload needs CPU and memory. On configurable weekly and monthly schedules, which can run together, the proposed agent will identify underused workloads, recommend time windows to raise, hold or reduce requests, and revisit the previous report against actual demand. The [paper draft](paper/draft.md) defines the algorithm and evaluation. The current prototype has three pieces.
 
 | Component | What runs |
 | --- | --- |
@@ -8,11 +8,11 @@ The [paper draft](paper/draft.md) and [public dataset report](<research/reports/
 | Research runner | A local cron job exports lab snapshots every six hours, analyzes 7-, 10- and 30-day windows, and prepares separate local metrics and aggregate manuscript inputs. CPU and memory candidates are preliminary screening results. |
 | Paper Orchestra | The runner feeds the project draft and experiment log into a pinned Paper Orchestra checkout to produce LaTeX and a manuscript. A usable model credential is required. |
 
-Run `make help` for the available commands. Start agent work in [AGENTS.md](AGENTS.md). Browse the [dataset catalog](data/README.md), [experiments](experiments/README.md), and [roadmap](research/roadmap.md).
+Run `make help` for the available commands. Start agent work in [AGENTS.md](AGENTS.md). Browse the [research index](research/README.md), [dataset catalog](data/README.md), [experiments](experiments/README.md), and [roadmap](research/roadmap.md).
 
 ## Local evidence
 
-- The continuous lab runs on the dedicated `kind-cost-research` context. It generates synthetic HTTP traffic.
+- The collection lab is configured for the dedicated `kind-cost-research` context. It generates synthetic HTTP traffic.
 - Run `./run-research.sh` to refresh `.state/latest/report.json` and `.state/latest/materials/experimental_log.md`.
 - Run `make routing-lab` to repeat the separate two-node routing comparison. Results are stored in `.state/routing-result.md`. Each condition sends 100 requests, including a same-zone endpoint failure followed by convergence. Logical zones and response-body bytes are used in this first calibration.
 - The CODEF public worker CPU backtest and exact result can be reproduced using the following commands.
@@ -25,7 +25,7 @@ printf '%s\n' 'd5c3fb5b1d1ad187f92e84dd82433e52  data/codef/19005332/raw/codef.t
 python3 experiments/codef-cpu/backtest.py data/codef/19005332/raw/codef.tgz
 ```
 
-Per-pod traffic counters cannot identify workload peers or billable transfer. The next experiment needs a flow collector that exports directional byte counts with workload and zone identity, and a paired comparison that includes latency and transient failure behavior. The local runner currently screens container requests and summarizes traffic. Node consolidation and provider cost modeling are study work items.
+The next experiment aligns per-pod receive/transmit rates with container CPU and working set over time. The existing six-hour analysis produces retrospective evidence. Each operator report will archive its own schedule and revisit errors from completed reports of the same cadence. A complete 30-day training window and seven-day holdout exceed the 35-day rolling retention, so preserve dated raw exports for evaluation. The current runner streams snapshots into the analyzer and keeps its summaries. Longitudinal replay needs a separate retained copy of the timestamped input.
 
 ## Recreate the continuous lab
 
@@ -50,7 +50,7 @@ kubectl --kubeconfig .state/kubeconfig -n cost-research rollout status deploymen
 
 The Kind-specific flag accepts self-signed kubelet serving certificates on the isolated lab network. The base manifest requires valid kubelet certificates. For another cluster, configure a trusted kubelet CA with `-kubelet-ca`, verify access to the kubelet endpoints and size the PVC for the cluster. Scheduled analysis and snapshots contain different levels of detail. The JSON report includes workload identifiers. The manuscript evidence uses aggregate lab values.
 
-On this host the existing crontab was preserved and a job marked `# k8s-cost-research` was added to run `./run-research.sh --scheduled` at minute 17 every six hours. Its log is `.state/cron.log`. The continuous lab Docker node has the `unless-stopped` restart policy. Remove the marked cron entry to pause analysis. To pause the lab, stop the dedicated Kind node container. Its snapshots are on the existing PVC.
+During the original setup the existing crontab was preserved and a job marked `# k8s-cost-research` was added to run `./run-research.sh --scheduled` at minute 17 every six hours. Its log is `.state/cron.log`. At setup the continuous lab Docker node had the `unless-stopped` restart policy. Remove the marked cron entry to pause analysis. To pause the lab, stop the dedicated Kind node container. Its snapshots are on the existing PVC.
 
 ## Paper Orchestra
 

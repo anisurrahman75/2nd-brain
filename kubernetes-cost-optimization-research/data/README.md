@@ -1,5 +1,7 @@
 # Dataset catalog
 
+For the main experiment, check for simultaneous pod RX/TX, CPU and memory, workload identity across restarts, replica counts and chronological coverage. Requests support underuse estimates. A 30-day lookback plus one weekly holdout needs 37 consecutive days, while a full calendar-month holdout needs 58–61 days with the same lookback. Testing feedback needs additional completed periods. Use partial releases only for the fields they actually measure. See the [evaluation design](../paper/draft.md).
+
 Keep each release manifest in Git. Store the corresponding bytes under its ignored raw directory and generated tables under processed. Freeze local telemetry under local-lab/<snapshot-id>/payload and track the manifest alongside it.
 
 - [CODEF worker resource demand](codef/19005332/README.md) — Controlled Kubernetes worker CPU and memory runs. Measure cadence from each series. The backtest selects CPU CSVs with Time and Idle.
