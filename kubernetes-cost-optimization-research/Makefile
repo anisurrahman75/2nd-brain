@@ -12,7 +12,7 @@ collector:
 image: collector
 	docker build --provenance=false --platform=linux/amd64 -t k8s-cost-research:local collector
 
-test:
+test: test-one-report
 	go test ./...
 	go vet ./...
 	bash -n run-research.sh
@@ -28,3 +28,11 @@ routing-lab:
 
 paper:
 	./run-research.sh --paper
+
+.PHONY: test-one-report one-report-synthetic
+
+test-one-report:
+	cd experiments/one-report-google2019 && python3 -B -m unittest discover
+
+one-report-synthetic:
+	cd experiments/one-report-google2019 && python3 -B run.py --synthetic --out results/synthetic
