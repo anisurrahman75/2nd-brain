@@ -67,8 +67,8 @@ frequency and duplicate rounded schedules. The constraint applies to an
 estimate and needs evaluation on the subsequent week.
 
 \subsection{Controls and references}
-Pooled-refresh substitutes the same-cell, equal-collection mean vector
-of all reports eligible at close, including jobs that later disappear.
+Pooled-refresh takes the mean score vector across eligible reports in the
+cell at close. Each collection counts once, including jobs that later disappear.
 Matched-other substitutes one unrelated collection's vector from the same
 cell and closed week. Both use E's prior, constraint and fallback. The
 matched rule uses log lookback p95 CPU and log observed instance-time from
@@ -88,8 +88,8 @@ necessary. Record support and revert to P when no donor qualifies.
 
 The last-week winner sets \(n_0=0\) at update. E-fixedK restricts E to P's
 block count. With that same block count, trackers start at P's quantile and
-update \(q\gets\min(0.99,\max(0.80,q+\eta(f_{\rm issued}-\epsilon)))\)
-with \(\eta=1\). Q-cont issues \(q\). Q-grid issues the nearest grid quantile
+add \(\eta(f_{\rm issued}-\epsilon)\) to their state \(q\), with \(\eta=1\).
+They clip the updated value to \([0.80,0.99]\). Q-cont issues \(q\). Q-grid issues the nearest grid quantile
 with midpoint ties upward. Each retains its continuous state and uses its
 own issued frequency.
 

@@ -1,32 +1,52 @@
 \section{Threats to Validity}
-Borg requests generally acted as runtime limits, with occasional CPU
-bursting. When the candidate request is lower, measured usage above it
-reveals a lower bound on total excess demand. When the candidate raises the
-request, demand suppressed by the old cap remains hidden. Reservation
-arithmetic is observable along the recorded trajectory. Estimating the
-throughput or latency from giving a job more CPU requires new observations.
-We will stratify by issue-time vertical-scaling mode, retaining an unknown
-category.
+\paragraph{Which jobs and hours are visible?}
+The May 2019 Borg trace favors long-running jobs in this study. A job must
+supply a lookback, close a report and survive the post-update week to
+contribute a paired outcome. Requiring a common initial request also
+excludes jobs whose running replicas have different requests. We will
+report the jobs and CPU exposure lost at each step. Five-minute means
+smooth short bursts, and gaps around eviction or migration can hide a
+shortfall entirely. We will reconcile running and observed duration and
+repeat the frequency analysis on fully observed hours. A common request
+can cover the median replica while a busy replica repeatedly exceeds it,
+so the analysis scores excess on each observed instance.
 
-Survival to a second issue selects long-running jobs. A collection can
-survive even as individual tasks turn over. Gaps around migration, partial
-hours and five-minute averaging can hide shortfalls. The exposure audit
-therefore reports both job counts and CPU-unit-hours at each exclusion.
-Replicas can also carry different loads. The shared request gives each
-observed instance-hour a vote in F0, while a large collection can dominate
-its cell's capacity contrast. The planned concentration and coverage checks
-measure dependence on those choices.
+\paragraph{What does a shortfall measure?}
+Borg requests generally acted as runtime limits, with occasional bursting.
+For a candidate below the historical limit, usage measured above the
+candidate is a lower bound on excess demand. For a candidate above the
+limit, a job that used all its allocation may have had more work queued.
+The trace cannot recover that demand or the throughput a higher request
+would have delivered. We will stratify by the recorded vertical-scaling
+setting and retain jobs with unknown settings as a separate group.
 
-Inference conditions on the five cells, the realized fits and donors, and a
-single post-update week. Shared shocks, related jobs and donor reuse can
-move many differences together. Family resampling probes one source of
-dependence. Neither resampling jobs nor dropping a cell creates another
-calendar week. Additional periods would be needed to estimate persistence.
+\paragraph{Units and economic interpretation.}
+Reservation integrates the proposed request over observed instance-time in
+normalized Borg CPU-unit-hours. The trace supplies no conversion to
+physical cores. The cores-per-unit factor in the lab is an experimental
+choice that affects contention and rounding. A reduction in trace
+reservation establishes neither a removable node nor a change in billed
+capacity. The trace has no linked arrivals, latency measurements or bills
+with which to estimate those effects.
 
-A shared Borg per-instance request and a Kubernetes container request differ
-in enforcement. Lab results depend on the cores mapping, contention,
-resize delay and offered workload. A shorter replay can exaggerate the
-fraction of time spent resizing. Holding arrivals fixed also excludes
-responses such as demand shifting after a slowdown. Translating released
-reservation into money would require evidence of a changed billable
-allocation under the deployment's pricing terms.
+\paragraph{Five cells and one post-update week.}
+The estimand gives equal weight to the five held-out cells during the
+same calendar week. A few large collections can dominate one cell's
+reservation, and a fleet-wide load spike can affect all five cells at once.
+We will report cell estimates, the leave-one-cell-out range and sensitivity
+to removing the largest collections. The paired bootstrap resamples jobs
+within each cell, conditional on the fitted rules, donors and realized
+week. Family resampling and alternative nearby donors probe dependence
+from related jobs and reused matches. Persistence across weeks and transfer
+to new cells require observations from additional weeks and environments.
+
+\paragraph{What can the lab reproduce?}
+The replay puts one CPU-bound HTTP pod under fixed contention and holds
+offered arrivals constant across schedules. The request-only arm exercises
+CPU sharing, while setting the limit equal to the request also permits
+quota throttling. We will randomize run order and record failed resizes
+and requested-to-effective delays. With time compression, a delay can
+consume much of a scheduled block, so we will report that fraction with
+service outcomes. These runs measure this service on the chosen host.
+Replica imbalance, changing co-tenants and clients that back off under
+load would require different deployment experiments.

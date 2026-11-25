@@ -1,8 +1,11 @@
 \section{Artifact and Reproduction}
-The experiment directory is \path{experiments/one-report-google2019}.
-It contains the SQL templates and local renderer, generated-data fixture,
-trace reconstruction, policy implementation, replay entry point and tests.
-From the project root, run the following commands for the offline fixture:
+The trace experiment lives under the project root in
+\begin{verbatim}
+experiments/one-report-google2019
+\end{verbatim}
+This directory contains the SQL templates, renderer, fixture, trace
+reconstruction, policy implementation, replay code and tests. To exercise
+the fixture offline, run these commands from the project root:
 \begin{verbatim}
 make test-one-report
 make one-report-synthetic
@@ -14,8 +17,8 @@ identify generated inputs. Only a real-data release with audited extraction
 could populate the trace results. Build this manuscript from the same root
 with \verb|make -C paper manuscript|.
 
-For a real-data reproduction, consult the experiment README for cell-scoped
-table inputs, the unpacked NDJSON export contract and pilot invocation.
+The experiment README lists the input tables for each cell, describes the
+unpacked NDJSON export and gives the command for the pilot.
 The planned evidence package joins each result to its extraction SQL and
 schema snapshot, input hashes, environment versions, source revision,
 cell assignments, seed and dated protocol manifest. The eligibility release

@@ -1,22 +1,38 @@
 \section{Introduction}
-Consider two jobs that start with the same fleet-selected sizing rule. In
-their first week one exceeds its request on several afternoons and the
-other never does. The operator can raise the first job's afternoon request.
-Whether the job's identity helped that decision depends on what else the
-operator could have learned that week. If comparable jobs saw the same
-afternoon surge, a shared update might produce the same schedule.
+At a weekly capacity review, an operator sees that a job exceeded its CPU
+request on several afternoons. A larger afternoon request would have covered
+the recorded peaks, but it would also reserve CPU on afternoons when the job
+is quiet. The operator has to decide whether those misses justify a different
+sizing rule for this job. If its peers saw the same surge, updating one rule
+for the fleet may suffice.
 
-We ask whether one completed weekly report reduces next-week CPU
-reservation within agreed limits on shortfalls and changes, and whether any
-benefit persists when a matched peer supplies the feedback. At each issue
-all selectors can already see the target's recent CPU measurements. What
-varies is whose completed record supplies the evidence for choosing a
-sizing rule. This distinction matters for an operator deciding whether to
-retain per-workload decision histories alongside ordinary usage data.
+\emph{After one completed weekly report, can a workload's own outcomes
+reduce its next week's reserved CPU within prespecified limits on shortfall
+frequency, shortfall volume and request changes, even against equally recent
+feedback from other workloads?}
 
-The study specifies three comparisons in order. A fixed fleet policy
-establishes the value of updating the rule. A refreshed fleet policy tests
-whether a common weekly update suffices. A matched unrelated job supplies
-an equally recent individual record and tests the value of identity. The
-generated-data trial exercises the workflow. Claims about real workloads
-await the eligibility audit and held-out replay.
+Every selector sees the target's latest week of CPU measurements and uses
+the same forecaster. What varies is whose record of past sizing decisions
+determines the rule applied to that forecast. Autopilot already scores
+alternative resource limits from job history~\cite{rzadca2020autopilot}.
+We study the value of retaining a job's own decision record at the first
+review where the operator could use it.
+
+The study makes three contributions to evaluating that decision:
+\begin{itemize}
+\item A weekly decision rule archives twelve candidate schedules before
+their outcomes are known. At review it combines each candidate's observed
+cost and shortfall frequency with fleet estimates to select the next
+schedule.
+\item A paired trace protocol starts all jobs under the same fleet-selected
+rule. It compares the own-report update first with that fixed rule, then
+with a same-week cell average and a matched unrelated job's report. A
+personalization claim requires a capacity benefit and acceptable harms at
+each step.
+\item A matched Kubernetes replay design tests the service consequences of
+enacting the schedules. Identical offered arrivals under two CPU-limit
+settings allow throughput, tail latency and resize delays to be measured
+alongside the reservation arithmetic.
+\end{itemize}
+The eligibility audit, confirmatory trace estimates and service measurements
+remain pending.

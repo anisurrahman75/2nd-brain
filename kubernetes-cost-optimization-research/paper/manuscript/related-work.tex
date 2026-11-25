@@ -5,8 +5,48 @@ executions~\cite{rzadca2020autopilot}. Its cost-based selector is a direct
 precedent for scoring decisions the operator could have taken. Our
 implemented reference follows its moving-window serving policy. Five-minute
 trace means and a one-week cutoff limit fidelity to its finer production
-histograms. The experimental question here is how much the identity of the
-feedback source matters once its age and the initial policy are controlled.
+histograms. Table~\ref{tab:prior-work} distinguishes the published decisions from
+our weekly adaptations.
+
+\begin{table*}[t]
+\caption{Evidence available when each method makes its decision. Horizon
+describes how far ahead it acts or when it revises the decision. Own history
+includes target profiling or feedback as indicated. Frozen schedule asks
+whether the method commits a week of CPU requests before observing usage
+in that week. The freshness control substitutes another workload's report
+from the same closed week. A dash means the cited design does not describe
+that feature.}
+\label{tab:prior-work}
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{.145\linewidth}
+>{\raggedright\arraybackslash}p{.15\linewidth}
+>{\raggedright\arraybackslash}p{.13\linewidth}
+>{\raggedright\arraybackslash}p{.135\linewidth}
+>{\raggedright\arraybackslash}p{.16\linewidth}
+>{\raggedright\arraybackslash}p{.075\linewidth}
+>{\raggedright\arraybackslash}p{.11\linewidth}@{}}
+\toprule
+Study & Decision & Horizon & Uses own history & Uses fleet or peers &
+Frozen schedule & Controls for freshness \\
+\midrule
+Autopilot~\cite{rzadca2020autopilot} & Job limits & Rolling update & Usage and costs & Related executions & --- & --- \\
+VPA~\cite{kubernetes2026vpa} & Container requests & Rolling update & Container samples & --- & --- & --- \\
+Shrunken-SAA~\cite{gupta2022pooling} & Order quantity in inventory study & Per decision & Item samples & Pooled anchor & --- & --- \\
+Quasar~\cite{delimitrou2014quasar} & Resources and placement & Admission, then revision & Brief profiling & Other workload profiles & --- & --- \\
+AWARE & Autoscaling action & Online control & Target interactions & Policy transfer & --- & --- \\
+Theta-Scan~\cite{berral2021thetascan} & Vertical sizing & Forecast interval & Recurrent load & --- & --- & --- \\
+Resource Central~\cite{cortez2017resourcecentral} & VM placement support & VM arrival & None at arrival & Fleet and subscription history & --- & --- \\
+Seagull~\cite{poppe2020seagull} & Backup timing & Day ahead & Server load & Shared fit tested & --- & --- \\
+ROS~\cite{shi2022ros} & VM reservation & Day ahead, with revisions & Tenant demand & Demand classes & --- & --- \\
+CaaSPER~\cite{pavlenko2024caasper} & Database CPU & Online resize & Usage and throttling & --- & --- & --- \\
+Karasu~\cite{scheinert2023karasu} & Cluster size and type & Per run & Target trials & Other workload runs & --- & --- \\
+Xue et al.~\cite{xue2022autoscaling} & Instance count & Online scaling & Service history & Cross-service training & --- & --- \\
+\midrule
+This protocol & CPU requests per block & Week ahead & One closed report & Fleet prior and peer reports & Yes & Same-week controls \\
+\bottomrule
+\end{tabular}
+\end{table*}
 
 Gupta and Kallus combine each problem's empirical distribution with an
 anchor distribution in Shrunken-SAA~\cite{gupta2022pooling}. Applied to
@@ -16,8 +56,8 @@ choosing a feasible policy. The fixed pseudo-count, constrained grid and
 adjacent test week are design choices for this deployment question. The
 pooling analysis supplies no performance guarantee for these choices.
 
-Resource Central uses cross-subscription data and subscription-specific
-information to predict properties of incoming VMs~\cite{cortez2017resourcecentral}.
+Resource Central draws on the fleet and the tenant subscription to
+predict properties of incoming VMs~\cite{cortez2017resourcecentral}.
 Quasar combines fleet knowledge with brief target profiling to infer needs
 and interference sensitivity~\cite{delimitrou2014quasar}. These systems
 motivate strong cold-start controls. A recurring job's previous execution
