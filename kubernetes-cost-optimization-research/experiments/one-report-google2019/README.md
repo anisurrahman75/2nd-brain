@@ -11,11 +11,27 @@ make test-one-report
 make one-report-synthetic
 ```
 
-From the experiment directory, ./synthetic.py writes the input fixture as NDJSON. For an actual cell-a export, use the command below. Each line must be an unpacked row, and the cohort must fit in memory. The ledger records each issue. The summary includes the input hash, source hashes, seed and interval estimates. Feed fixture data via --synthetic to retain its label.
+From the experiment directory, ./synthetic.py writes the input fixture as NDJSON. For an actual cell-a export, use the command below. Each line must be an unpacked row, and multiple unordered export shards can follow --input. The output directory also holds a temporary SQLite file during replay. The ledger records each issue. The summary includes the input hash, source hashes, seed and interval estimates. Use --synthetic or --synthetic-large for labeled fixture runs.
 
 ```bash
 ./run.py --phase pilot --input /path/to/cell-a.ndjson --out ../../.state/one-report/pilot
 ```
+
+## Local scale run
+
+From this experiment directory, run the mixed-lifetime fixture through ingestion, forecasting, matching, scoring, the ledger and the default 10,000 paired bootstrap draws.
+
+```bash
+make benchmark COLLECTIONS=2048
+```
+
+To inspect the raw rows independently, use `./synthetic.py --large 2048` and redirect stdout to a local NDJSON file. The generator includes short jobs, daily bursts and continuous services across four weeks. Jobs can share an owner and logical name, run inside alloc sets, change machine after eviction, or have gaps in five-minute usage. Per-instance requests differ in some jobs. Most jobs have one to three replicas and one dense job has 24. The fixture exercises the protocol and has no empirical Google size distribution.
+
+Unordered shards are indexed on disk by cell, collection, instance and window end. Replay reads usage for one instance-week at a time, accumulates a collection-week for forecasting or scoring, and releases its samples after writing the issue ledger. The ledger includes all 12 candidates, method starts, issued schedules and scores, with a separate disposition and empty scores for issues lost to attrition. Matching retains closed score vectors even for donors that later drop out. Input hashes depend on shard and row order.
+
+On Linux x86-64 with an AMD Ryzen 5 5500U and Python 3.12.3, GNU time measured **17.85 s wall time and 63,084 KiB peak RSS (61.6 MiB)** for the command above. It generated 598,544 rows (2,048 collections, 34,210 instance events and 562,286 usage windows), closed 126 paired day-28 reports, and wrote all three outputs. This is a single end-to-end synthetic measurement. Input SHA-256 was `67fd966bed77be929792d302532d952ae8bbb6e7276f5670445010e799e49526`. Replay source SHA-256 was `b27a7d0c2941039156c81efd34d5f60cc1055c93a0e2532a871b21f12185a20e` over the concatenated bytes of run.py, trace.py, spool.py, policies.py, stats.py and synthetic.py in that order.
+
+Size the local scratch volume for the indexed input and output together. Peak RAM still depends on the largest collection-week, its event history, and the number of scored jobs retained for inference. Matching compares each eligible target against its cell's closed reports. Measure the largest real collection and paired cohort before extrapolating the benchmark to a full cell.
 
 ## Before BigQuery
 
@@ -24,10 +40,14 @@ From the experiment directory, ./synthetic.py writes the input fixture as NDJSON
 - [ ] Confirm the event-only estimates use the paper’s denominator. Take duration from each first event to its final event, capped at the trace end for active jobs. The query uses first non-null scaling fields. Match 48 whole-trace jobs, 85.3% at ≤1000s, and 0.0/6.8/66.6/26.6% for unknown/off/user-constrained/fully automated. Record the scope of any mismatch. [Tables 3 and 4 and §4.2](https://arxiv.org/abs/2205.11582)
 - [ ] Export complete data as NEWLINE_DELIMITED_JSON, keeping 64-bit keys and the count from the source query. Validate a rescheduled instance, exposure, and missingness in the cell-a export. The reports are illustrative until that audit finishes.
 
+Follow the [first-cell validation checklist](first-cell-checklist.md) before scoring. Operators with BigQuery authorization can use the wrapper below from this directory. The first command renders and dry-runs the named query. The second repeats the estimate and submits the same SQL only if it fits the operator's positive integer cap in bytes.
+
 ```bash
-./render_sql.py eligibility_funnel a > /tmp/eligibility.sql
-bq query --use_legacy_sql=false --dry_run < /tmp/eligibility.sql
+./cost-guard.sh reproduce_van_loo a
+./cost-guard.sh reproduce_van_loo a --maximum_bytes_billed "$REVIEWED_BYTE_CAP" --yes
 ```
+
+The wrapper uses the operator's configured billing project and location. Check both first. Its gross on-demand analysis estimate uses USD 6.25 per 2⁴⁰ bytes by default. Set USD_PER_TIB to the applicable regional rate. Free allowances, billing minima, storage and transfers can change the bill. An unreadable estimate or over-cap scan stops execution. The normal bq query output is a preview. Use a separately reviewed complete export for the harness and reconcile its row count. [Google Cloud pricing](https://cloud.google.com/bigquery/pricing) · [Dry-run example](https://docs.cloud.google.com/bigquery/docs/running-queries)
 
 | Input to render_sql.py | Output from one cell |
 |---|---|

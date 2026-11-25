@@ -30,8 +30,19 @@ class Job:
     windows: dict = field(default_factory=lambda: defaultdict(set))
 
 
-def load_rows(rows):
-    jobs = defaultdict(Job)
+    def readings(self, instance, after, through):
+        return (r for r in self.windows[instance] if after < r[1] <= through)
+
+
+def usage_window(payload):
+    return (int(payload["start_time"]), int(payload["end_time"]),
+            number(payload.get("machine_id"), int), number(payload.get("cpu"), float),
+            number(payload.get("sample_rate"), float))
+
+
+def load_rows(rows, jobs=None):
+    if jobs is None:
+        jobs = defaultdict(Job)
     for row in rows:
         key = row["cell"], int(row["collection_id"])
         p = row["payload"]
@@ -41,15 +52,14 @@ def load_rows(rows):
         kind = row["kind"]
         if kind == "collection":
             job.meta.append((int(p["time"]), p.get("user"), p.get("collection_logical_name"),
-                             number(p.get("parent_collection_id"), int), number(p.get("vertical_scaling"), int)))
+                             number(p.get("parent_collection_id"), int), number(p.get("vertical_scaling"), int),
+                             number(p.get("alloc_collection_id"), int)))
         elif kind == "instance":
             job.events[int(p["instance_index"])].add((
                 int(p["time"]), number(p.get("type"), int), number(p.get("machine_id"), int),
                 number(p.get("missing_type"), int), number(p.get("request_cpu"), float)))
         elif kind == "usage":
-            job.windows[int(p["instance_index"])].add((
-                int(p["start_time"]), int(p["end_time"]), number(p.get("machine_id"), int),
-                number(p.get("cpu"), float), number(p.get("sample_rate"), float)))
+            job.windows[int(p["instance_index"])].add(usage_window(p))
         else:
             raise ValueError(f"Unknown record type {kind}")
     return jobs
@@ -72,7 +82,8 @@ def identities(jobs, cell, cutoff):
         if a != b:
             parents[b] = a
 
-    for (c, ident), job in jobs.items():
+    entries = jobs.items() if hasattr(jobs, "items") else jobs
+    for (c, ident), job in entries:
         if c != cell:
             continue
         meta = [r for r in job.meta if r[0] <= cutoff]
@@ -87,7 +98,10 @@ def identities(jobs, cell, cutoff):
     return {i: (k, root(i)) for i, k in keys.items()}
 
 
-def states(events, stop, audit):
+UNKNOWN = object()
+
+
+def states(events, stop, audit, audit_start=ORIGIN):
     groups = defaultdict(list)
     for t, kind, machine, flag, cpu in events:
         if t <= stop:
@@ -99,15 +113,17 @@ def states(events, stop, audit):
         group = groups[t]
         kind, machine, flag, cpu = group[0]
         if len(group) != 1 or flag or kind is None:
-            active = request = None
+            active, request = UNKNOWN, None
             audit["ambiguous_events"] += 1
         else:
-            active = machine if kind in (3, 10) and machine else None
+            active = (machine or UNKNOWN) if kind in (3, 10) else None
             if cpu is not None:
                 request = cpu if math.isfinite(cpu) and cpu >= 0 else None
         end = times[i+1] if i+1 < len(times) else stop
         start = max(t, ORIGIN)
-        if active is not None and end > start:
+        if active is UNKNOWN:
+            audit["unknown_state_us"] += max(0, end-max(start,audit_start))
+        elif active is not None and end > start:
             if episodes and episodes[-1][1:] == (start, active):
                 episodes[-1] = episodes[-1][0], end, active
             else:
@@ -147,11 +163,12 @@ def week(job, index):
     pieces, peaks, audit = [], {}, Counter()
     samples = []
     running_us = observed_us = 0
-    for inst, events in job.events.items():
-        episodes, _, _ = states(events, hi, audit)
+    for inst in sorted(job.events):
+        events = job.events[inst]
+        episodes, _, _ = states(events, hi, audit, lo)
         episodes = [(s,e,m) for s,e,m in episodes if e>lo]
         running_us += sum(e-max(lo,s) for s,e,_ in episodes)
-        rows = sorted((r for r in job.windows[inst] if r[0]<hi and lo<r[1]<=hi and r[1]>r[0]),
+        rows = sorted((r for r in job.readings(inst, lo-WINDOW, hi) if r[1]>r[0]),
                       key=lambda r:(r[0],r[1]))
         previous_end = episode_index = 0
         for i,(s,e,m,cpu,_) in enumerate(rows):
@@ -159,6 +176,8 @@ def week(job, index):
             previous_end = max(previous_end,e)
             while episode_index < len(episodes) and episodes[episode_index][1]<=s:
                 episode_index += 1
+            if e <= lo:
+                continue
             if overlap or e-s != WINDOW or cpu is None or not math.isfinite(cpu) or cpu<0:
                 audit["invalid_or_overlapping_windows"] += 1
                 continue
@@ -188,6 +207,8 @@ def initial(job, cutoff):
     audit = Counter()
     for events in job.events.values():
         _, active, request = states(events, cutoff, audit)
+        if active is UNKNOWN:
+            return None
         if active is not None:
             requests.add(request)
     return requests.pop() if len(requests)==1 else None

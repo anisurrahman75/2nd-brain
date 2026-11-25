@@ -2,7 +2,10 @@
 """Replay P and all selectable baselines. JSON schedules remain untouched after issue."""
 import argparse
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from contextlib import closing
+from tempfile import TemporaryDirectory
+from spool import Spool
 from math import log
 from hashlib import sha256
 import json
@@ -29,6 +32,10 @@ class Closed:
     forecast: Forecast
     actual: object
     metrics: dict
+    ends: dict = field(default_factory=dict)
+    grid_ends: dict = field(default_factory=dict)
+    differs: dict = field(default_factory=dict)
+    used: float = 0.
 
 
 def audit_grid(fc, initial_request, truth):
@@ -96,30 +103,31 @@ def score_hindsight(rec, prevrec):
     candidate = {}
     for a in GRID:
         old = prevrec.vector[a]
-        start = prevrec.forecast.schedule(a)[-1]
+        start = prevrec.grid_ends[a]
         new = score(fc.schedule(a),start,f,fc.scale)
         candidate[a] = new
         costs[a] = tuple((v+w)/2 for v,w in zip(old,new.pair))
     best,_ = choose(costs)
     rec.result["O"] = candidate[best]
     rec.policy["O"] = best
-    rec.metrics["O_start"] = prevrec.forecast.schedule(best)[-1]
+    rec.metrics["O_start"] = prevrec.grid_ends[best]
 
 
-def replay(jobs, pilot=True):
-    def collect(key, t):
-        return week(jobs[key],t)
+def replay(jobs, pilot=True, archive=None):
+    def items(cell, metadata=False, include=None):
+        if isinstance(jobs, Spool):
+            return jobs.items_for(cell, metadata, include)
+        return ((key, jobs[key]) for key in sorted(jobs) if key[0] == cell and (include is None or include(key[1])))
 
-    # Each entry is closed before it can count toward a policy decision.
     dev, xs = [], []
-    for (cell,i),job in jobs.items():
-        if (cell=="a" and i%2==0) if pilot else (cell in "bc"):
-            h = collect((cell,i),0)
+    for cell in ("a" if pilot else "bc"):
+        for (_, i), job in items(cell, include=(lambda i: i%2 == 0) if pilot else None):
+            h = week(job, 0)
             start = initial(job,time_at(1))
             if not h.usable or start is None:
                 continue
             f = Forecast(h,time_at(1),ZONES[cell])
-            t = collect((cell,i),1)
+            t = week(job,1)
             if t.covered:
                 dev.append({p:s.pair for p,s in audit_grid(f,start,t).items()})
                 xs.append((log(h.scale),log(h.exposure)))
@@ -135,44 +143,67 @@ def replay(jobs, pilot=True):
         qs = defaultdict(lambda:dict.fromkeys(("Q-grid","Q-cont"),pooled[0]))
         rr = []
         for t in (2,3):
-            ids = identities(jobs,cell,time_at(t))
+            ids = identities(items(cell, metadata=True),cell,time_at(t)) if t == 3 else {}
             pool = average([r.vector for r in prev.values()]) if prev else None
             today = {}
-            for (c,i),job in sorted(jobs.items()):
-                if c != cell or (pilot and i%2==0) or not job.events:
+            include = prev.__contains__ if t == 3 else (lambda i: not pilot or i%2 == 1)
+            for (c,i),job in items(cell, include=include):
+                if not job.events:
                     continue
-                if t==3 and i not in prev:
-                    continue
-                h = collect((cell,i),t-1)
-                s = initial(job,time_at(t)) if t==2 else prev[i].sched["E"][-1]
+                h = week(job,t-1)
+                s = initial(job,time_at(t)) if t==2 else prev[i].ends["E"]
                 if s is None or not h.usable:
                     coverage.append((cell,i,t,"abstain",h.running,h.exposure))
                     continue
                 fc = Forecast(h,time_at(t),ZONES[cell])
                 selected,meta = decide(i,prev,prior,pooled,pool,ids,spread,qs[i]) if t==3 else (
                     dict.fromkeys(METHODS,pooled),{})
-                starts = {m:(s if t==2 else prev[i].sched[m][-1]) for m in METHODS}
+                starts = {m:(s if t==2 else prev[i].ends[m]) for m in METHODS}
                 schedules = {m:(external(m,fc,starts[m]) if m in fc.external else fc.schedule(selected[m]))
                              for m in METHODS}
                 if t==2:
                     assert schedules["E"]==schedules["P"]
                 # No method is passed current outcome: only now can the evaluator open its window.
-                f = collect((cell,i),t)
+                f = week(job,t)
                 coverage.append((cell,i,t,"closed" if f.covered else "attrition",f.running,f.exposure))
-                if not f.covered:
-                    continue
-                choices = audit_grid(fc,starts["E"],f)
-                vector = {p:v.pair for p,v in choices.items()}
-                result = {m:score(schedules[m],starts[m],f,fc.scale) for m in METHODS}
+
+                vector, result = {}, {}
+                if f.covered:
+                    # Identical schedules with the same initial request have identical scores.
+                    cache = {}
+                    def evaluate(schedule, start):
+                        key = schedule, start
+                        if key not in cache:
+                            cache[key] = score(schedule, start, f, fc.scale)
+                        return cache[key]
+                    vector = {p:evaluate(fc.schedule(p), starts["E"]).pair for p in GRID}
+                    result = {m:evaluate(schedules[m], starts[m]) for m in METHODS}
                 rec = Closed(s,(log(h.scale),log(h.exposure)),selected,
                     MappingProxyType(schedules),result,vector,fc,f,meta)
                 rec.metrics.update(starts=starts,issue=time_at(t),
                     distinct=len({fc.schedule(a) for a in GRID}), prior_exposure=h.exposure)
+                # A job can use an alloc without sharing its logical job identity.
+                rec.metrics["seen_in_alloc"] = any(row[0] <= time_at(t) and row[5]
+                                                   for row in job.meta if len(row) > 5)
                 for name in fc.external:
                     rec.policy.pop(name)  # A flat or historical rule is independent of P.
-                today[i] = rec
-                if t==3:
+                if t==3 and f.covered:
                     score_hindsight(rec, prev[i])
+                if archive:
+                    archive(t, cell, i, rec)
+                if not f.covered:
+                    continue
+                rec.ends = {m:v[-1] for m,v in schedules.items()}
+                rec.grid_ends = {p:fc.schedule(p)[-1] for p in GRID}
+                rec.used = sum(x*d for _,_,x,d in f.pieces)
+                rec.differs = {m:v != schedules["E"] for m,v in schedules.items()}
+                if archive:
+                    rec.forecast = None
+                    f.pieces.clear()
+                    f.samples.clear()
+                    f.peaks.clear()
+                    rec.sched = {}
+                today[i] = rec
                 rr.append((t,cell,i,rec))
             prev = today
         records.extend(rr)
@@ -180,21 +211,29 @@ def replay(jobs, pilot=True):
 
 
 def main():
-    from stats import report
-    from synthetic import rows
+    from stats import report, ledger_entry
+    from synthetic import rows, large_rows
     p = argparse.ArgumentParser(description=__doc__)
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--synthetic",action="store_true")
+    g.add_argument("--synthetic-large", type=int, metavar="COLLECTIONS")
     g.add_argument("--input", nargs="+",type=Path)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--phase",choices=["pilot","confirm"], default="pilot")
     p.add_argument("--draws",type=int,default=10000)
     a = p.parse_args()
-    if a.synthetic and a.phase!="pilot":
+    if a.draws < 1:
+        p.error("--draws must be positive")
+    synthetic = a.synthetic or a.synthetic_large is not None
+    if a.synthetic_large is not None and a.synthetic_large < 16:
+        p.error("large fixture requires at least 16 collections")
+    if synthetic and a.phase!="pilot":
         p.error("the fixture is pilot-only")
     def source():
         if a.synthetic:
             yield from rows()
+        elif a.synthetic_large is not None:
+            yield from large_rows(a.synthetic_large)
         else:
             for path in a.input:
                 with path.open() as f:
@@ -205,9 +244,18 @@ def main():
         for r in source():
             digest.update(json.dumps(r,sort_keys=True, separators=(",",":")).encode()+b"\n")
             yield r
-    jobs = load_rows(hashing())
-    p,rec,cover = replay(jobs,a.phase=="pilot")
-    report(a.out,p,rec,cover,a.draws,a.synthetic,digest.hexdigest(),a.phase)
+    a.out.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=a.out) as scratch:
+        scratch = Path(scratch)
+        jobs = Spool(scratch/"rows.db", hashing())
+        with closing(jobs.db), (scratch/"ledger.ndjson").open("w") as ledger:
+            def archive(t, cell, ident, rec):
+                print(json.dumps(ledger_entry(cell, ident, rec, synthetic, a.phase)), file=ledger)
+            pooled, rec, cover = replay(jobs, a.phase=="pilot", archive)
+        report(scratch, pooled, rec, cover, a.draws, synthetic, digest.hexdigest(), a.phase,
+               archived=True)
+        for name in ("ledger.ndjson", "summary.json", "report.md"):
+            (scratch/name).replace(a.out/name)
 
 
 if __name__=="__main__":

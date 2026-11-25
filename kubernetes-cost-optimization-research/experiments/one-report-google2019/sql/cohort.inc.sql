@@ -22,6 +22,7 @@ states AS (
     LAST_VALUE(IF(ambiguous OR request_cpu IS NOT NULL,
                   STRUCT(IF(ambiguous OR request_cpu < 0,NULL,request_cpu) AS cpu),NULL)
                IGNORE NULLS) OVER stream AS last_request,
+    ambiguous OR (type IN (3,10) AND COALESCE(machine_id,0)=0) AS unknown_state,
     IF(NOT ambiguous AND type IN (3,10),machine_id,NULL) AS running_machine
   FROM ticks WINDOW stream AS (PARTITION BY collection_id,instance_index ORDER BY time)
 ),
@@ -47,21 +48,22 @@ raw_usage AS (
   WHERE collection_type=0 AND start_time >= 600000000 AND start_time < 2419800000000
     AND end_time <= 2419800000000
 ),
-ordered_usage AS (
-  SELECT *, MAX(end_time) OVER (stream ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev_end,
-         LEAD(start_time) OVER stream AS next_start
-  FROM raw_usage WHERE end_time > start_time
-  WINDOW stream AS (PARTITION BY collection_id,instance_index ORDER BY start_time,end_time,machine_id,cpu,sample_rate)
-),
-valid_usage AS (
-  SELECT u.* FROM ordered_usage u JOIN episodes e USING (collection_id,instance_index,machine_id)
-  WHERE u.start_time >= e.lo AND u.end_time <= e.hi AND u.end_time-u.start_time=300000000
-    AND (prev_end IS NULL OR prev_end <= start_time) AND (next_start IS NULL OR next_start >= end_time)
-    AND cpu >= 0 AND NOT IS_INF(cpu) AND NOT IS_NAN(cpu)
-),
 weeks AS (
   SELECT w,600000000+w*604800000000 AS lo,600000000+(w+1)*604800000000 AS hi
   FROM UNNEST([0,1,2,3]) w
+),
+ordered_usage AS (
+  SELECT *, MAX(end_time) OVER (stream ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev_end,
+         LEAD(start_time) OVER stream AS next_start
+  FROM raw_usage JOIN weeks ON end_time > lo-300000000 AND end_time <= hi
+  WHERE end_time > start_time
+  WINDOW stream AS (PARTITION BY w,collection_id,instance_index ORDER BY start_time,end_time,machine_id,cpu,sample_rate)
+),
+valid_usage AS (
+  SELECT u.* FROM ordered_usage u JOIN episodes e USING (collection_id,instance_index,machine_id)
+  WHERE u.end_time > u.lo AND u.start_time >= e.lo AND u.end_time <= e.hi AND u.end_time-u.start_time=300000000
+    AND (prev_end IS NULL OR prev_end <= start_time) AND (next_start IS NULL OR next_start >= end_time)
+    AND cpu >= 0 AND NOT IS_INF(cpu) AND NOT IS_NAN(cpu)
 ),
 running AS (
   SELECT w,collection_id,SUM(LEAST(e.hi,t.hi)-GREATEST(e.lo,t.lo)) AS running_us
@@ -73,7 +75,7 @@ hourly AS (
     SUM(cpu*(LEAST(end_time,600000000+(h+1)*3600000000)-GREATEST(start_time,600000000+h*3600000000))/3600000000) AS cpu_hours
   FROM valid_usage CROSS JOIN UNNEST(GENERATE_ARRAY(DIV(start_time-600000000,3600000000),
        DIV(end_time-600000001,3600000000))) h
-  WHERE end_time <= 600000000+(DIV(h,168)+1)*604800000000
+  WHERE DIV(h,168)=w
   GROUP BY collection_id,instance_index,h
 ),
 coverage AS (
@@ -87,10 +89,10 @@ weekly AS (
   FROM running r LEFT JOIN coverage c USING(w,collection_id)
 ),
 initial AS (
-  SELECT w,s.collection_id,COUNTIF(last_request.cpu IS NULL) AS missing_req,
+  SELECT w,s.collection_id,COUNTIF(unknown_state OR last_request.cpu IS NULL) AS missing_req,
          COUNT(DISTINCT last_request.cpu) AS different_req
   FROM states s JOIN weeks t ON s.time<=t.hi AND s.until_time>t.hi
-  WHERE s.running_machine != 0 GROUP BY w,s.collection_id
+  WHERE s.running_machine != 0 OR s.unknown_state GROUP BY w,s.collection_id
 ),
 issuable AS (
   SELECT w,collection_id FROM weekly JOIN initial USING(w,collection_id)

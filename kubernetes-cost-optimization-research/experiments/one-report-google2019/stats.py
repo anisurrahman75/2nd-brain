@@ -56,7 +56,7 @@ def writejson(path,obj):
     path.write_text(json.dumps(obj,indent=2,sort_keys=True)+"\n")
 
 
-def report(out,p,records,cover,draws,synth,fingerprint,phase):
+def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False):
     data=[(c,i,r) for t,c,i,r in records if t==3]
     cells = {c for c,i,r in data}
     if not data or (phase=="confirm" and cells!=set("defgh")):
@@ -74,7 +74,7 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase):
     ratios={}
     for m in ("P","refresh","matched"):
         ratios[m]=dict(policy=mean(r.policy["E"]!=r.policy[m] for c,i,r in data),
-            schedule=mean(r.sched["E"]!=r.sched[m] for c,i,r in data))
+            schedule=mean(r.differs[m] for c,i,r in data))
     dists = [(c,j,d) for c,i,r in data for j,d in r.metrics["matched"]]
     donors=Counter((c,j) for c,j,d in dists)
     selected=defaultdict(list)
@@ -97,7 +97,7 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase):
     ci=effects["reduction_interval"]
     losses = [r for c,i,r in data]
     observed=sum(r.actual.exposure for r in losses)
-    used=sum(x*d for r in losses for _,j,x,d in r.actual.pieces)
+    used=sum(r.used for r in losses)
     # Conditional normal approximation using 95% width and 80% power for detectability.
     mde=(1.96+.84)*(ci[1]-ci[0])/(2*1.96)
     section_methods = sorted(set.intersection(*(set(r.result) for r in losses)))
@@ -120,13 +120,18 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase):
         "".join(f"| {a} | {b} |\n" for a,b in sections))
     writejson(out/"summary.json",dict(**common,pooled=p,comparisons=results,metrics=rows,
         environment=platform.python_version(),dose="7d lookback; eps .05; n0=2; gamma=.005"))
-    # Run-length encoding for the many identical adjacent hours.
-    def trace(v):
-        return [[i,x] for i,x in enumerate(v) if not i or v[i-1]!=x]
-    with (out/"ledger.ndjson").open("w") as f:
-        for t,c,i,r in records:
-            e=dict(issue=r.metrics["issue"],label=title,cell=c,id=i,policy=r.policy,
-                scores={str(k):list(v) for k,v in r.vector.items()},audit=r.metrics,
-                grid={str(p):trace(r.forecast.schedule(p)) for p in GRID},
-                issued={m:trace(v) for m,v in r.sched.items()})
-            print(json.dumps(e),file=f)
+    if not archived:
+        with (out/"ledger.ndjson").open("w") as ledger:
+            for t,c,i,r in records:
+                print(json.dumps(ledger_entry(c,i,r,synth,phase)),file=ledger)
+
+
+def ledger_entry(cell, ident, rec, synth, phase):
+    def transitions(values):
+        return [[i,x] for i,x in enumerate(values) if not i or values[i-1]!=x]
+    return dict(issue=rec.metrics["issue"], label="SYNTHETIC — not evidence" if synth else f"Observed {phase} cohort",
+                cell=cell, id=ident, disposition="closed" if rec.actual.covered else "attrition",
+                policy=rec.policy, issued_scores={m:asdict(rec.result[m]) for m in rec.sched if m in rec.result},
+                scores={str(k):list(v) for k,v in rec.vector.items()},
+                audit=rec.metrics, grid={str(p):transitions(rec.forecast.schedule(p)) for p in GRID},
+                issued={m:transitions(v) for m,v in rec.sched.items()})

@@ -45,7 +45,47 @@ def rows():
         yield row(21,"instance",time=0,type=3,machine_id=m,instance_index=0,missing_type=0,request_cpu=.04)
 
 
-if __name__=="__main__":
-    for record in rows():
-        print(json.dumps(record))
+def large_rows(count):
+    """Short jobs, recurrent daily bursts, and continuously running services."""
+    for i in range(1, count + 1):
+        family = (i - 1) // 4
+        yield row(i, "collection", time=0, user=f"owner-{family % 17}",
+                  collection_logical_name=f"batch-{family}", vertical_scaling=i % 4,
+                  alloc_collection_id=10**9 + family if i % 3 else 0,
+                  parent_collection_id=0)
+        dense = (i - 1) % 256 < 2
+        recurrent = (i - 1) % 32 < 4
+        replicas = 24 if i == 257 else 1 + i % 3
+        for inst in range(replicas):
+            machine = 100 + inst
+            request = round(.025 * (1 + i % 11) + (.02 * inst if i % 29 == 0 else 0), 4)
+            if dense:
+                spans = [(0, 1440), (1441, 4*168*12)]
+            elif recurrent:
+                spans = [(day*288, day*288 + 3 + i % 12) for day in range(28)]
+            else:
+                start = (i * 37) % 8000
+                spans = [(start, start + 1 + i % 6)]
+            for placement, (start, end) in enumerate(spans):
+                host = machine + placement % 2
+                yield row(i, "instance", time=ORIGIN+start*WINDOW, type=3,
+                          machine_id=host, instance_index=inst, missing_type=0,
+                          request_cpu=request if placement == 0 else None)
+                for step in range(start, end):
+                    if (step + inst + i) % 97 == 0:
+                        continue
+                    cpu = request * (.2 + (step//12 % 24)/40 + ((step + inst*7) % 11)/60)
+                    yield row(i, "usage", start_time=ORIGIN+step*WINDOW,
+                              end_time=ORIGIN+(step+1)*WINDOW, machine_id=host,
+                              instance_index=inst, cpu=round(cpu, 6), sample_rate=1)
+                yield row(i, "instance", time=ORIGIN+end*WINDOW, type=4,
+                          machine_id=host, instance_index=inst, missing_type=0, request_cpu=None)
 
+
+if __name__=="__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--large", metavar="COLLECTIONS", type=int)
+    args = parser.parse_args()
+    for record in rows() if args.large is None else large_rows(args.large):
+        print(json.dumps(record))
