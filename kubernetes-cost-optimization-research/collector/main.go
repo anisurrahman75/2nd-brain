@@ -32,6 +32,7 @@ type objectMeta struct {
 }
 
 type owner struct {
+	UID        string `json:"uid,omitempty"`
 	Kind       string `json:"kind"`
 	Name       string `json:"name"`
 	Controller bool   `json:"controller"`
@@ -74,17 +75,27 @@ type summary struct {
 	} `json:"pods"`
 }
 
+type resources struct {
+	Requests map[string]string `json:"requests,omitempty"`
+	Limits   map[string]string `json:"limits,omitempty"`
+}
+
+type containerSpec struct {
+	Name          string    `json:"name"`
+	Resources     resources `json:"resources"`
+	RestartPolicy string    `json:"restartPolicy,omitempty"`
+}
+
 type pod struct {
-	Metadata objectMeta `json:"metadata"`
-	Spec     struct {
-		NodeName    string `json:"nodeName"`
-		HostNetwork bool   `json:"hostNetwork"`
-		Containers  []struct {
-			Name      string `json:"name"`
-			Resources struct {
-				Requests map[string]string `json:"requests"`
-			} `json:"resources"`
-		} `json:"containers"`
+	RunningReplicas int        `json:"runningReplicas"`
+	Metadata        objectMeta `json:"metadata"`
+	Spec            struct {
+		NodeName       string            `json:"nodeName"`
+		HostNetwork    bool              `json:"hostNetwork"`
+		Containers     []containerSpec   `json:"containers"`
+		InitContainers []containerSpec   `json:"initContainers,omitempty"`
+		Resources      *resources        `json:"resources,omitempty"`
+		Overhead       map[string]string `json:"overhead,omitempty"`
 	} `json:"spec"`
 	Status struct {
 		Phase string `json:"phase"`
@@ -215,6 +226,7 @@ func (c collector) collect(ctx context.Context) (snapshot, error) {
 		}
 		result.Nodes = append(result.Nodes, record)
 	}
+	setReplicaCounts(result.Pods)
 	return result, nil
 }
 
@@ -293,7 +305,21 @@ func run() error {
 	kubeletCA := flag.String("kubelet-ca", serviceAccount+"/ca.crt", "CA that signs kubelet serving certificates")
 	lab := flag.Bool("lab-kubelet-insecure", false, "allow self-signed kubelet certificates in an isolated lab")
 	exportWindow := flag.Duration("export", 0, "write snapshots in this look-back period to stdout and exit")
+	rawDir := flag.String("raw-dir", "", "daily archive directory (default DATA/raw)")
+	rawCheck := flag.Bool("raw-check", false, "validate daily archive files given as arguments")
+	rawRead := flag.Bool("raw-read", false, "validate and print archived snapshots as NDJSON")
 	flag.Parse()
+	if *rawCheck || *rawRead {
+		if *rawCheck && *rawRead || flag.NArg() == 0 {
+			return errors.New("choose one raw reader mode and supply daily archive files")
+		}
+		for _, path := range flag.Args() {
+			if err := readArchive(path, *rawRead); err != nil {
+				return fmt.Errorf("%s: %w", path, err)
+			}
+		}
+		return nil
+	}
 	if *exportWindow > 0 {
 		return export(*dir, time.Now().Add(-*exportWindow))
 	}
@@ -318,10 +344,21 @@ func run() error {
 	c := collector{api: api, kubelet: kubelet, endpoint: "https://" + net.JoinHostPort(host, port), tokenPath: serviceAccount + "/token"}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *rawDir == "" {
+		*rawDir = filepath.Join(*dir, "raw")
+	}
+	archive, err := openArchive(*rawDir)
+	if err != nil {
+		return err
+	}
+	defer archive.close()
 	ticks := time.Tick(*interval)
 	for {
 		value, err := c.collect(ctx)
 		if err == nil {
+			if err := archive.append(value); err != nil {
+				return fmt.Errorf("raw archive: %w", err)
+			}
 			err = persist(*dir, value, *retention)
 		}
 		if err != nil && ctx.Err() == nil {
