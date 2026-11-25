@@ -1,0 +1,22 @@
+\section{Problem Statement}
+A workload is a job collection within a cell. At issue time \(t\), the
+operator assigns one per-instance request to each block of the next 168
+hours. Every running instance of the job receives the same block value.
+Replica counts, placements and arrivals follow the observed trace. The
+initial request must be known and common across the running instances.
+At later issues each method inherits its own final request.
+
+A policy selects an upper usage quantile and the number of daily blocks.
+Its objective is expected normalized reservation plus a charge per actual
+request change, subject to an estimated shortfall frequency at most
+\(\epsilon=0.05\). A shortfall is an observed instance-hour in which usage
+exceeds the scheduled request at least once. This definition can flag a
+burst with little integrated excess. We therefore evaluate the volume of
+excess and the realized change count separately.
+
+Write \(k\) for the number of eligible reports closed for the target before
+the decision. Our primary comparison concerns \(k=1\). At \(k=0\) the
+personalized selector must reproduce the pooled policy, including its
+rounded requests. The broader claim that identity matters requires an
+additional comparison at the same cutoff, on the same targets, with
+feedback from the same calendar week.

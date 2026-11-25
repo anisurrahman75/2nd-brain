@@ -1,0 +1,22 @@
+\section{Background and Motivation}
+A CPU request enters a Kubernetes scheduler's accounting when it decides
+whether a pod fits on a node. It also influences the CPU share available
+under contention. A CPU limit sets a separate execution constraint. In a
+request-billed service a larger request can increase the charge for each
+hour a replica runs. Under node billing the same reduction can make room for
+another pod on an existing machine. A bill changes only when the operator
+changes billed resources. We therefore measure requested CPU integrated over
+the observed lifetimes of replicas.
+
+Cold start here means that no earlier recommendation for this collection
+has completed its evaluation week. At that point there can already be seven
+days of usage and many replica observations. Those observations describe
+how large a request could be needed at a particular hour. An earlier
+forecast and its subsequent outcome would provide different evidence about
+which sizing rule to use. A fleet prior bridges that gap.
+
+The weekly deadline allows an operator to inspect all scheduled changes at
+once and defer revision until a complete outcome window is available. A
+finer partition can capture a trough between busy periods, but creates more
+opportunities for a disruptive resize. One completed report is the earliest
+occasion to test whether the target's history can resolve that tradeoff.

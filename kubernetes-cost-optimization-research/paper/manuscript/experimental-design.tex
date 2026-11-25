@@ -1,0 +1,103 @@
+\section{Experimental Design}
+\subsection{Population, exposure and audit}
+We will extract job collections from the eight May 2019 Google Borg cells.
+Exclude alloc-set records to avoid double counting and retain jobs inside
+allocations with their membership flagged. Preserve the vertical-scaling
+mode known at issue, including unknown. Use cell, collection ID and
+instance index to track an instance across event-defined running episodes.
+Recover effective CPU requests from request-bearing events by cutoff.
+Missing-event flags and conflicting tied updates yield unknown state.
+At the first issue require at least one running instance and identical
+known requests across all running instances.
+
+Join usage to running episodes on instance identity, machine and interval.
+Keep measured zeros, remove invalid or null CPU, deduplicate identical rows
+and quarantine conflicting overlaps. Accept primary five-minute intervals
+wholly inside an episode, splitting duration at hours and block boundaries
+with the same interval mean on each piece. Coverage divides the union of
+valid observed time by reconstructed running time. Report unknown running
+time separately. Require at least 90\% coverage in lookback and outcome
+separately, positive scale and an observation on each historical trace day.
+Decide eligibility with available history at issue and record subsequent
+attrition at close. Pair methods on the same surviving exposure.
+
+First reproduce van Loo et al.'s single-cell duration filters~\cite{vanloo2022characterization} and
+denominator, checking their published 48 whole-trace jobs and 85.3\% in
+the 0--1,000-second bin. Resolve or document discrepancies before applying
+our rules. A job surviving days 7--28 need not span 28 days.
+On cell a inspect schema, tied events, nulls, duplicates, durations,
+migrations and initial requests. Manually follow a rescheduled instance.
+Reconcile distinct running and observed time before and after the join.
+Coverage above 100\% or unexplained join expansion blocks the pilot.
+
+\subsection{Clock and freeze}
+Timestamp zero initializes pre-trace state. Day zero begins at
+600,000,000 microseconds, Wednesday 1 May 2019 at 00:00 PDT. Add elapsed
+time from that origin to determine common issue times. F0 computes hour
+and weekend in America/New\_York for a/c/d, America/Chicago for b/f,
+Europe/Helsinki for e, Asia/Singapore for g and Europe/Brussels for h.
+A common-PDT sensitivity changes only the calendar features.
+
+Cell a alone supplies pilot outcomes. For the internal rehearsal split its
+jobs by stable ID parity into provisional development and pilot cohorts.
+Retain the production issue clock. Use the pilot to estimate detectable
+capacity reduction and precision on each harm, inspect feasibility crossings
+and determine whether rounding leaves meaningful choices. If precision or
+schedule diversity is inadequate, narrow the claim or revise the design
+here. Date and freeze the register, population rules, extraction, code and
+analysis before inspecting confirmatory policy outcomes. Prior to freeze
+release only eligibility and input diagnostics from the five test cells.
+
+Fit the prior on b--c from reports issued on day 7 and closed on day 14.
+In d--h issue at day 14 with \(k=0\). Close that report before issuing at
+the same instant on day 21 with \(k=1\). Day 28 closes the sole primary
+week. An exploratory day-7 transfer analysis would use priors unavailable
+at that cutoff. It must identify temporal overlap and report separately,
+including any alternative prior strengths or tracker step sizes.
+
+\subsection{Estimands and decisions}
+Within each confirmatory cell \(g\), sum reservations over paired jobs.
+For method \(X\) and comparator \(Y\) define capacity reduction as
+\[
+ D(X,Y)=1-\tfrac15\sum_{g\in\mathcal{G}}
+                   R_{X,g}/R_{Y,g}.
+\]
+Here \(\mathcal{G}=\{\mathrm{d,e,f,g,h}\}\). Each cell has equal weight, while jobs within a cell contribute their
+reserved capacity. Report the equal-collection alternative, exposure shares,
+cell effects and leave-one-cell-out range. Within each cell compute frequency
+from total affected and observed instance-hour counts, volume per observed
+instance-time, and mean changes per collection-week. Average each across
+cells equally. Publish raw integrated volume as well.
+
+Use 10,000 paired percentile bootstrap draws with seed 20261124, sampling
+collections within fixed cells and retaining their entire method vectors.
+Recompute ratios and contrasts in every draw. Primary success requires
+\(D(E,P)\geq0.05\) and a positive lower two-sided 95\% endpoint. Each
+one-sided upper 95\% bound must also meet its margin: frequency difference
+at most 0.01, standardized \(V_E-1.10V_P\) at most zero, and at most one
+extra change per collection-week. These are operator tradeoffs. Intervals
+too wide to resolve them yield an inconclusive decision.
+
+Only after primary success test E against pooled-refresh, then matched-other.
+Each requires a positive lower two-sided 95\% capacity endpoint and the
+same three harm gates relative to that comparator. Stop confirmatory testing
+at the first failed gate. Examine shrinkage, block-count choice and grid
+rounding through the ablations. For descriptive Q-grid versus E equivalence,
+the entire two-sided 95\% interval for their difference in reductions
+relative to P must lie inside \(\pm2\) percentage points, with direct harm
+bounds passing in both directions. Report family-resampled uncertainty,
+alternative nearby donors and donor-supported subsets. Vary coverage,
+include valid shorter windows at actual duration, and recompute frequency
+on fully observed hours. Assess concentration by omitting the largest 10\%
+by prior exposure. Risk-target and change-penalty sweeps are descriptive.
+
+\subsection{Matched service replay}
+Replay identical offered arrivals for selected P, Q and E schedules on kind
+or k3s. Document the mapping from normalized requests to cores and round
+up to one millicore. Pin replicas, node capacity, background stress and
+limits within arm. Run a contended request-only arm without CPU limits and
+a separate limit-equals-request arm. Randomize run order and repeat each
+configuration three to five times. Log requested and effective resize times,
+failures, throughput, throttling, p99 latency and errors. Relate any time
+compression to measured resize delay so that a block boundary can be
+distinguished from the time at which the service actually changed.

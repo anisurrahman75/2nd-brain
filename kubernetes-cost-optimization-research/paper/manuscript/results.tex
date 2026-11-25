@@ -1,0 +1,95 @@
+\section{Results}
+The following displays specify the evidence required to answer the research
+question. The generated fixture supplies no observations for these displays.
+
+\begin{table*}[t]
+\caption{Eligibility funnel. Rows are cells a--h with their assigned roles.
+Columns give total jobs, spans of at least 28 days (with boundary censoring),
+eligible jobs at first issue and at each close, identifiable families and
+unknown-family jobs, targets with related and unrelated donors, observed
+instance-hours and integrated CPU-unit-hours. Show surviving job and exposure
+shares with denominators. A companion panel gives counts excluded by event,
+initial request, usage and coverage rules.}
+\label{tab:funnel}
+\centering\emph{TODO: Populate from audited input diagnostics and reconcile the single-cell reproduction.}
+\end{table*}
+
+\begin{table*}[t]
+\caption{Cell-a pilot and cold-start checks. For each parity cohort report
+jobs and exposure. For updated jobs tabulate distinct rounded schedules out
+of twelve, feasibility crossings, cost-rank reversals and fallback counts.
+For E versus each primary control give the fractions switching policy and
+switching actual schedules. Report paired reservation, frequency, volume
+and change estimates, attainable harm precision and detectable capacity
+effect. In a separate day-14 check count E/P policy and schedule mismatches.}
+\label{tab:pilot}
+\centering\emph{TODO: Insert isolated pilot estimates, cold-start assertion and dated freeze decision.}
+\end{table*}
+
+\begin{table*}[t]
+\caption{Primary and ordered freshness tests, days 21--28. Rows compare E
+with P, pooled-refresh and matched-other in testing order. Columns give
+paired job counts by cell, equal-cell capacity reduction and two-sided
+95\% interval, achieved harms for both methods, excess frequency (percentage
+points), standardized excess volume \(V_E-1.10V_Y\) (CPU per observed
+instance-hour), and extra changes per job-week. Give each harm's one-sided
+upper 95\% bound, its margin and the joint decision. Mark any contrast after
+the stopping point as descriptive. Supply per-cell raw reservation and
+integrated shortfall totals in CPU-unit-hours and conditional p95 excess.}
+\label{tab:primary}
+\centering\emph{TODO: Populate from frozen paired outcomes and apply gates in order.}
+\end{table*}
+
+\begin{figure}[t]
+\centering\fbox{\parbox{0.88\linewidth}{\centering TODO: Plot cell estimates after confirmation.}}
+\caption{Capacity reduction of E versus P. The horizontal axis is percent
+reduction with vertical guides at zero and the primary target. Rows show
+cells d--h, the equal-cell estimate and the equal-collection alternative.
+Points and whiskers represent estimates and paired 95\% intervals.
+Annotate cell exposure shares and the equal-cell leave-one-out range.}
+\Description{Planned forest plot of conditional cell and aggregate capacity effects.}
+\label{fig:cells}
+\end{figure}
+
+\begin{table*}[t]
+\caption{Mechanism and support. Rows give last-week winner, E, E-fixedK,
+Q-grid, Q-cont, related execution, three peers, static p95/p99, same-hour
+repeat, VPA-style, Autopilot-style and hindsight O. On common exposure show
+capacity relative to P, achieved frequency, standardized volume, conditional
+p95 excess and changes per job-week. Give paired contrasts for shrinkage,
+fixed versus free block count, tracker versus E-fixedK and grid rounding.
+For Q-grid versus E report the interval against the equivalence band and
+bidirectional harm bounds. For donor methods show support counts, age,
+distance, reuse, fallback and estimates restricted to supported targets.}
+\label{tab:mechanism}
+\centering\emph{TODO: Insert descriptive contrasts and donor-support denominators.}
+\end{table*}
+
+\begin{figure}[t]
+\centering\fbox{\parbox{0.88\linewidth}{\centering TODO: Plot sensitivity estimates.}}
+\caption{Sensitivity of E versus P and matched-other. Facets show capacity
+reduction (\%), frequency difference (points), standardized volume contrast
+and change difference. Rows compare the primary analysis with large jobs
+removed, common-PDT features, shorter valid windows, full-hour frequency,
+coverage thresholds, nearby donors and family resampling where applicable.
+Label paired exposure, interval type and threshold for each row.}
+\Description{Planned sensitivity plot grouping each endpoint in its own units.}
+\label{fig:sensitivity}
+\end{figure}
+
+\begin{table*}[t]
+\caption{Matched Kubernetes replay. Rows identify schedule, load, limit arm
+and randomized repetition. Columns give offered and completed requests per
+second, p99 latency (ms), errors per offered request, throttled CPU time
+(seconds), resize attempts and failures, and requested-to-effective resize
+delay (seconds). Report run-level values and paired differences under
+identical arrivals, with time compression and block duration.}
+\label{tab:service}
+\centering\emph{TODO: Populate from service and resize logs after replay.}
+\end{table*}
+
+Interpret Table~\ref{tab:primary} only after Tables~\ref{tab:funnel}
+and~\ref{tab:pilot} establish support and precision. Use
+Figures~\ref{fig:cells} and~\ref{fig:sensitivity} to locate dependence on
+cell and cohort. Tables~\ref{tab:mechanism} and~\ref{tab:service} address
+policy choice and service response, respectively.

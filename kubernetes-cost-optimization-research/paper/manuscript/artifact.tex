@@ -1,0 +1,33 @@
+\section{Artifact and Reproduction}
+The experiment directory is \path{experiments/one-report-google2019}.
+It contains the SQL templates and local renderer, generated-data fixture,
+trace reconstruction, policy implementation, replay entry point and tests.
+From the project root, run the following commands for the offline fixture:
+\begin{verbatim}
+make test-one-report
+make one-report-synthetic
+\end{verbatim}
+The fixture requires Python 3.9 or later and an IANA timezone database.
+The synthetic target regenerates an illustrative report, per-issue ledger
+and summary in \path{results/synthetic} under the experiment. Its hashes
+identify generated inputs. Only a real-data release with audited extraction
+could populate the trace results. Build this manuscript from the same root
+with \verb|make -C paper manuscript|.
+
+For a real-data reproduction, consult the experiment README for cell-scoped
+table inputs, the unpacked NDJSON export contract and pilot invocation.
+The planned evidence package joins each result to its extraction SQL and
+schema snapshot, input hashes, environment versions, source revision,
+cell assignments, seed and dated protocol manifest. The eligibility release
+will document access requirements, exclusions and joined exposure. Schedule
+and action ledgers should identify cutoff, candidate values, starting
+request, chosen rule, donor support, fallbacks and close-time scores. This
+allows a reproducer to recompute the primary table from paired ledgers.
+
+Before release, validate interval conservation over migration and partial
+hours, sparse and tied request updates, as-of joins, and invariance to
+future observations. Check exact cold-start equality, own-path boundary
+changes and donor-family exclusions on redistributable examples. Archive
+the local replay configuration, arrivals, run order and effective resize
+events alongside service measurements. The pilot freeze, audited trace
+ledgers and lab logs are pending artifact components.

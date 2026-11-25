@@ -1,0 +1,37 @@
+\documentclass[sigconf,anonymous,review]{acmart}
+\setcopyright{none}
+\settopmatter{printacmref=false}
+\acmConference[Middleware '27]{Middleware 2027, Experimentation and Deployment Track}{2027}{}
+\title{When Should a CPU Recommender Trust a Workload's Own History?}
+\author{Anonymous Author(s)}
+\begin{document}
+\begin{abstract}
+At its first weekly review, a workload has supplied one observation of how a
+week-long CPU request schedule performed. An operator could use that record,
+or update the schedule using equally recent evidence from other workloads.
+We specify a paired comparison of these decisions. Each report scores twelve
+schedules fixed at issue time. A selector combines the scores with a fleet
+prior and minimizes estimated reservation and change cost under a shortfall
+constraint. The primary endpoint is reserved CPU on observed instance-time
+in five Google Borg cells during the week following the first update.
+Separate bounds govern shortfall frequency, integrated excess CPU and request
+changes. A matched Kubernetes replay will examine the consequences of enacting
+the requests. The trace audit, held-out evaluation and service measurements
+are pending.
+\end{abstract}
+\keywords{CPU requests, vertical autoscaling, trace replay, data pooling}
+\maketitle
+\input{introduction}
+\input{background-and-motivation}
+\input{problem-statement}
+\input{method}
+\input{experimental-design}
+\input{results}
+\input{threats-to-validity}
+\input{related-work}
+\input{conclusion}
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+\appendix
+\input{artifact}
+\end{document}

@@ -1,0 +1,34 @@
+\section{Related Work}
+Autopilot evaluates alternative per-job limits from historical usage,
+discounts earlier costs and charges for changes. It also draws on related
+executions~\cite{rzadca2020autopilot}. Its cost-based selector is a direct
+precedent for scoring decisions the operator could have taken. Our
+implemented reference follows its moving-window serving policy. Five-minute
+trace means and a one-week cutoff limit fidelity to its finer production
+histograms. The experimental question here is how much the identity of the
+feedback source matters once its age and the initial policy are controlled.
+
+Gupta and Kallus combine each problem's empirical distribution with an
+anchor distribution in Shrunken-SAA~\cite{gupta2022pooling}. Applied to
+weekly vectors of policy scores, the mixture produces E's weighted cost
+estimate. We perform the same arithmetic on violation frequency before
+choosing a feasible policy. The fixed pseudo-count, constrained grid and
+adjacent test week are design choices for this deployment question. The
+pooling analysis supplies no performance guarantee for these choices.
+
+Resource Central uses cross-subscription data and subscription-specific
+information to predict properties of incoming VMs~\cite{cortez2017resourcecentral}.
+Quasar combines fleet knowledge with brief target profiling to infer needs
+and interference sensitivity~\cite{delimitrou2014quasar}. These systems
+motivate strong cold-start controls. A recurring job's previous execution
+can carry information that an unrelated peer of similar size lacks, which
+makes donor support and family identity part of the comparison.
+
+Theta-Scan chooses recurrent periods using held-out errors and measures
+both frequency and integrated degree of provisioning errors~\cite{berral2021thetascan}.
+ROS uses a previous week of demand to predict next-day VM reservations
+and responds to unexpected changes~\cite{shi2022ros}. We freeze a full
+week of block requests before scoring it. CaaSPER measures throttling and
+performance as database capacity is resized~\cite{pavlenko2024caasper}.
+That deployment evidence motivates our separate test of whether changing
+CPU shares at a block boundary affects service under identical arrivals.

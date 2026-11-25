@@ -1,0 +1,107 @@
+\section{Method}
+\subsection{F0 and the candidate grid}
+Let \(H\) contain the 168 hours preceding issue. Each observed instance
+\(j\) in hour \(a\) contributes one value \(x_{ja}\), its largest observed
+five-minute mean CPU in that hour. For a target hour \(h\), the calendar
+distance is the circular distance in local hours of day divided by 12,
+plus one if exactly one of the two hours falls on a weekend. Give each
+instance-hour weight \(\exp(-d(h,a)/b)\), with \(b=1\). For any subset
+\(S\), \(Q_\tau(h,S)\) is the smallest observed value whose cumulative
+normalized weight reaches \(\tau\). Concurrent replicas contribute separate
+observations because a single request must serve them all.
+
+Split \(H\) into the first 144 hours \(B\) and final 24 hours \(D\).
+For each observed instance-hour in \(D\), subtract \(Q_{0.5}(a,B)\) from
+\(x_{ja}\). Let \(\delta\) be the unweighted median residual, averaging the
+middle pair for even counts. F0 issues hourly values
+\(\max(0,Q_\tau(h,H)+\delta)\). The constant shift preserves the calendar
+profile while allowing for a recent level change.
+
+Cross \(\tau\in\{0.80,0.90,0.95,0.99\}\) with \(K\in\{1,2,4\}\)
+equal blocks per trace day aligned to trace midnight. Take the largest
+hourly value in each block and round upward to a multiple of 0.0001
+normalized CPU. Before observing outcomes, archive every candidate, the
+cutoff and the issuing method's starting request. Ineligible history
+triggers abstention and retention of the current request.
+
+\subsection{Scoring a closed report}
+For interval piece \(i\), write \(u_i,r_i,\Delta_i\) for measured CPU,
+candidate request and observed duration in hours. Within one collection-week,
+reserved capacity and excess volume in normalized CPU-unit-hours are
+\[
+ R=\sum_i r_i\Delta_i,\qquad V=\sum_i (u_i-r_i)_+\Delta_i .
+\]
+Frequency \(f\) divides the count of instance-hours with any positive
+excess by the count with any observed time. A partially observed hour
+thus has one vote in frequency and contributes only measured time to
+volume and reservation. Report the conditional p95 excess on intervals
+with positive excess. Let \(s\) be the unweighted empirical p95 of
+lookback \(x_{ja}\) times observed instance-time in the scored week.
+The exposure becomes known at close. Require positive scale and score cost
+as \(c=R/s+0.005\,m\), where \(m\) counts changes of the common request,
+including the transition from the archived start. Equal adjacent blocks
+contribute zero changes. Every alternative on a given report starts from
+the same issuing learner state.
+
+\subsection{Pooling and selection}
+For each policy \(\pi\), average development weekly \(f\) and \(c\)
+separately with one vote per eligible collection. P takes the lowest-cost
+policy satisfying the pooled frequency target. If none qualify, minimize
+frequency, then cost. Throughout, objective ties favor higher \(\tau\),
+then smaller \(K\). P retains its setting and recomputes F0 every week.
+
+E adapts Shrunken-SAA~\cite{gupta2022pooling} to this discrete constrained
+decision. For either score \(z\in\{f,c\}\) and \(k\) completed eligible
+reports of the same collection, estimate
+\[
+ \widehat z_k(\pi)=
+ \frac{n_0\bar z_{\rm pool}(\pi)+\sum_{\ell=1}^{k} z_\ell(\pi)}
+      {n_0+k},\qquad n_0=2 .
+\]
+E minimizes estimated cost among candidates with
+\(\widehat f_k(\pi)\leq\epsilon\), reverting to P's setting if none qualify.
+All candidates need a prior and valid scores on the same feedback cohort.
+At \(k=0\) equality with P is an assertion. At \(k=1\) the report receives
+one-third of the weight in each estimate. We record fallbacks, achieved
+frequency and duplicate rounded schedules. The constraint applies to an
+estimate and needs evaluation on the subsequent week.
+
+\subsection{Controls and references}
+Pooled-refresh substitutes the same-cell, equal-collection mean vector
+of all reports eligible at close, including jobs that later disappear.
+Matched-other substitutes one unrelated collection's vector from the same
+cell and closed week. Both use E's prior, constraint and fallback. The
+matched rule uses log lookback p95 CPU and log observed instance-time from
+before the feedback week. Standardize with development means and standard
+deviations, omit constant dimensions and minimize squared distance, breaking
+ties by lowest collection ID. Match with replacement and record reuse.
+
+Group IDs within a cell using shared known user and logical job name or
+documented parent/child and shared non-sentinel parent links. Use connected
+groups known by issue. Exclude self, siblings and ambiguous identities
+from unrelated matches. A related-execution control takes the latest
+eligible report from a different ID with the same known user and logical
+name. Break closing-time ties by matching distance then ID. Record age and
+repeat with same-week donors. A peer-pool control averages one nearest donor
+from each of the nearest three distinct unrelated families, using fewer if
+necessary. Record support and revert to P when no donor qualifies.
+
+The last-week winner sets \(n_0=0\) at update. E-fixedK restricts E to P's
+block count. With that same block count, trackers start at P's quantile and
+update \(q\gets\min(0.99,\max(0.80,q+\eta(f_{\rm issued}-\epsilon)))\)
+with \(\eta=1\). Q-cont issues \(q\). Q-grid issues the nearest grid quantile
+with midpoint ties upward. Each retains its continuous state and uses its
+own issued frequency.
+
+External references use the same week of history, issue cutoff, starting
+request and exposure. They repeat last week's same-hour median across
+instances, issue a static lookback p95 or p99, or issue a histogram target.
+The VPA-style target uses a 24-hour half-life, time-weighted p90 and 15\%
+margin~\cite{kubernetes2026vpa}. The Autopilot-style moving-window target
+uses a 12-hour half-life, load-weighted serving p95, 15\% margin and a
+maximum over the final hour's twelve five-minute cutoffs~\cite{rzadca2020autopilot}.
+Both produce a flat weekly request in trace units using observed-value bins.
+The retrospective reference O replays each fixed grid candidate's own path
+and chooses per collection by mean weekly scores across the common interval,
+using P's feasibility and tie rules. O has access to future outcomes and an
+adaptive sequence can outperform it.

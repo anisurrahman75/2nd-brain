@@ -1,0 +1,32 @@
+\section{Threats to Validity}
+Borg requests generally acted as runtime limits, with occasional CPU
+bursting. When the candidate request is lower, measured usage above it
+reveals a lower bound on total excess demand. When the candidate raises the
+request, demand suppressed by the old cap remains hidden. Reservation
+arithmetic is observable along the recorded trajectory. Estimating the
+throughput or latency from giving a job more CPU requires new observations.
+We will stratify by issue-time vertical-scaling mode, retaining an unknown
+category.
+
+Survival to a second issue selects long-running jobs. A collection can
+survive even as individual tasks turn over. Gaps around migration, partial
+hours and five-minute averaging can hide shortfalls. The exposure audit
+therefore reports both job counts and CPU-unit-hours at each exclusion.
+Replicas can also carry different loads. The shared request gives each
+observed instance-hour a vote in F0, while a large collection can dominate
+its cell's capacity contrast. The planned concentration and coverage checks
+measure dependence on those choices.
+
+Inference conditions on the five cells, the realized fits and donors, and a
+single post-update week. Shared shocks, related jobs and donor reuse can
+move many differences together. Family resampling probes one source of
+dependence. Neither resampling jobs nor dropping a cell creates another
+calendar week. Additional periods would be needed to estimate persistence.
+
+A shared Borg per-instance request and a Kubernetes container request differ
+in enforcement. Lab results depend on the cores mapping, contention,
+resize delay and offered workload. A shorter replay can exaggerate the
+fraction of time spent resizing. Holding arrivals fixed also excludes
+responses such as demand shifting after a slowdown. Translating released
+reservation into money would require evidence of a changed billable
+allocation under the deployment's pricing terms.
