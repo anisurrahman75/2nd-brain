@@ -38,7 +38,7 @@ Each repetition independently shuffles all six method/arm pairs, using seed 2026
 For selected workload schedules, point the runner at a single issued collection-week. Use the raw issue timestamp from its ledger, in microseconds. Preserve the source label. A new experiment with four randomized repetitions, starting with the checked-in fixture, can be inspected as follows:
 
 ```bash
-params='--ledger ../one-report-google2019/results/synthetic/ledger.ndjson --cell a --collection 1 --issue 1815000000000 --cores-per-unit 20 --shape load.csv --seconds-per-hour 10 --reps 4 --seed 20261124'
+params='--ledger ../one-report-google2019/results/synthetic/ledger.ndjson --cell a --collection 1 --issue 1815000000000 --cores-per-unit 20 --shape load.csv --seconds-per-hour 15 --reps 4 --seed 20261124'
 make plan ARGS="$params"
 # After checking the frozen plan and starting the local cluster:
 make run NAME=selected-week ARGS="$params"
@@ -47,7 +47,7 @@ make analyze NAME=selected-week > ../../.state/one-report-lab/selected-week/anal
 
 Choose the workload, conversion and load before comparing outcomes. The fixture uses 20 Kubernetes cores per normalized trace unit, a lab scale chosen to place the sample schedule in a fractional-core range on this host. Round up to a whole millicore after multiplication. A zero request is outside the supported two-arm design. Check the mapped starts and maxima against local capacity for other workloads. The [diurnal CSV](load.csv) contains integer **wall-clock** requests per second for hours 0–23. Repeat it for seven days. Arrivals are equally spaced within each compressed hour. Compression changes how long demand levels persist while keeping their offered intensity fixed. No recorded Google traffic is assumed.
 
-At 10 wall seconds per trace hour, compression is 360×. A six-hour block lasts 60 seconds, a week lasts 28 minutes, and three repetitions take 8.4 hours plus setup and drain. This is a pilot choice. Before freezing a service experiment, compare requested-to-effective delays and the fraction of each block elapsed before convergence against the shortest changed block. For example, aim for convergence within the first tenth of each block. If the pilot misses that target, lengthen seconds-per-hour and repeat the whole matched matrix. Record unresolved resizes, dispatch lag and client errors alongside successful delays. The one-hour smoke cannot calibrate a full week's block transitions.
+At 15 wall seconds per trace hour, compression is 240×. A six-hour block lasts 90 seconds, a week lasts 42 minutes, and three repetitions of the six configurations take 12.6 hours plus setup and drain. The measured 1.25-second resize took 12.5% of the original smoke block. At the new default the same delay would take 8.3% of one compressed hour. Before freezing a service experiment, compare requested-to-effective delays and the fraction of each block elapsed before convergence against the shortest changed block. For example, aim for convergence within the first tenth of each block. If the pilot misses that target, lengthen seconds-per-hour and repeat the whole matched matrix. Record unresolved resizes, dispatch lag and client errors alongside successful delays. The one-hour smoke cannot calibrate a full week's block transitions.
 
 ## Results schema (version 1)
 

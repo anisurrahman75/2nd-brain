@@ -1,6 +1,8 @@
 """Group unordered export shards on local disk. Fetch usage one instance-week at a time."""
+from collections import Counter
 import json
 import sqlite3
+from decimal import Decimal
 
 from trace import Job, load_rows, usage_window
 
@@ -11,11 +13,17 @@ class StoredJob(Job):
         self.db = db
         self.key = (cell, ident)
 
+    def instances(self):
+        usage = self.db.execute("select distinct instance from records where cell=? and id=? and kind='usage'",self.key)
+        return self.events.keys() | {i for i, in usage}
+
     def readings(self, instance, after, through):
         rows = self.db.execute("""select payload from records where cell=? and id=?
             and kind='usage' and instance=? and finish>? and finish<=?""",
                                (*self.key, instance, after, through))
-        return {usage_window(json.loads(payload)) for payload, in rows}
+        counts = Counter(usage_window(json.loads(payload,parse_float=Decimal)) for payload, in rows)
+        self.multiplicities = {(instance,r):n for r,n in counts.items() if n>1}
+        return counts.keys()
 
 
 class Spool:
@@ -52,10 +60,27 @@ class Spool:
             self.db.close()
             raise
 
+    def verify(self, manifest):
+        kinds = {"collection","instance","usage"}
+        if not isinstance(manifest,dict) or set(manifest)!=set("bcdefgh"):
+            raise ValueError("manifest requires cells b through h")
+        actual = {(c,k):n for c,k,n in self.db.execute(
+            "select cell,kind,count(*) from records group by cell,kind")}
+        expected = {}
+        for c, counts in manifest.items():
+            if not isinstance(counts,dict) or set(counts)!=kinds:
+                raise ValueError("manifest requires all record kinds")
+            for k,n in counts.items():
+                if type(n) is not int or n<0:
+                    raise ValueError("invalid manifest count")
+                if n:
+                    expected[c,k] = n
+        if actual != expected:
+            raise ValueError(f"manifest differs from loaded counts: expected {expected}, loaded {actual}")
+
     def items_for(self, cell, metadata=False, include=None):
         kinds = ("collection",) if metadata else ("collection", "instance")
-        clause = " and kind='collection'" if metadata else ""
-        query = "select distinct id from records where cell=?" + clause + " order by id"
+        query = "select distinct id from records where cell=? order by id"
         for ident, in self.db.execute(query, (cell,)):
             if include is not None and not include(ident):
                 continue

@@ -1,6 +1,7 @@
 """Read the extractor's tagged NDJSON records, reconstruct time and exposure."""
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from decimal import Decimal
 import json
 import math
 
@@ -29,6 +30,12 @@ class Job:
     events: dict = field(default_factory=lambda: defaultdict(set))
     windows: dict = field(default_factory=lambda: defaultdict(set))
 
+    multiplicities: Counter = field(default_factory=Counter)
+
+    event_copies: Counter = field(default_factory=Counter)
+
+    def instances(self):
+        return self.events.keys() | self.windows.keys()
 
     def readings(self, instance, after, through):
         return (r for r in self.windows[instance] if after < r[1] <= through)
@@ -36,7 +43,7 @@ class Job:
 
 def usage_window(payload):
     return (int(payload["start_time"]), int(payload["end_time"]),
-            number(payload.get("machine_id"), int), number(payload.get("cpu"), float),
+            number(payload.get("machine_id"), int), None if payload.get("cpu") is None else Decimal(str(payload["cpu"])),
             number(payload.get("sample_rate"), float))
 
 
@@ -47,7 +54,7 @@ def load_rows(rows, jobs=None):
         key = row["cell"], int(row["collection_id"])
         p = row["payload"]
         if isinstance(p, str):
-            p = json.loads(p)
+            p = json.loads(p,parse_float=Decimal)
         job = jobs[key]
         kind = row["kind"]
         if kind == "collection":
@@ -55,11 +62,16 @@ def load_rows(rows, jobs=None):
                              number(p.get("parent_collection_id"), int), number(p.get("vertical_scaling"), int),
                              number(p.get("alloc_collection_id"), int)))
         elif kind == "instance":
-            job.events[int(p["instance_index"])].add((
+            inst = int(p["instance_index"])
+            event = (
                 int(p["time"]), number(p.get("type"), int), number(p.get("machine_id"), int),
-                number(p.get("missing_type"), int), number(p.get("request_cpu"), float)))
+                number(p.get("missing_type"), int), number(p.get("request_cpu"), float))
+            job.events[inst].add(event)
+            job.event_copies[inst,event] += 1
         elif kind == "usage":
-            job.windows[int(p["instance_index"])].add(usage_window(p))
+            inst, window = int(p["instance_index"]), usage_window(p)
+            job.windows[inst].add(window)
+            job.multiplicities[inst, window] += 1
         else:
             raise ValueError(f"Unknown record type {kind}")
     return jobs
@@ -89,9 +101,11 @@ def identities(jobs, cell, cutoff):
         meta = [r for r in job.meta if r[0] <= cutoff]
         users, names, ancestors = [{r[i] for r in meta if r[i]} for i in (1, 2, 3)]
         logical = None
-        if len(users) == len(names) == 1:
+        pairs = {(r[1],r[2]) for r in meta if r[1] and r[2]}
+        for pair in pairs:
+            join(ident, logical_groups.setdefault(pair, ident))
+        if len(users) == len(names) == 1 and pairs:
             logical = next(iter(users)), next(iter(names))
-            join(ident, logical_groups.setdefault(logical, ident))
         for ancestor in ancestors:
             join(ident, ancestor)
         keys[ident] = logical if len(ancestors) <= 1 else None
@@ -114,7 +128,8 @@ def states(events, stop, audit, audit_start=ORIGIN):
         kind, machine, flag, cpu = group[0]
         if len(group) != 1 or flag or kind is None:
             active, request = UNKNOWN, None
-            audit["ambiguous_events"] += 1
+            if audit_start <= t < stop or (t==0 and audit_start==ORIGIN):
+                audit["ambiguous_events"] += 1
         else:
             active = (machine or UNKNOWN) if kind in (3, 10) else None
             if cpu is not None:
@@ -144,9 +159,15 @@ class Week:
     # A boundary may appear in two score pieces, but has one histogram weight.
     samples: list = field(default_factory=list)
 
+    measurements: list = field(default_factory=list)
+    running_us: int = None
+    observed_us: int = None
+
     @property
     def covered(self):
-        return self.running > 0 and self.exposure + 1e-8 >= .9*self.running
+        r = self.running_us if self.running_us is not None else round(self.running*HOUR)
+        o = self.observed_us if self.observed_us is not None else round(self.exposure*HOUR)
+        return r > 0 and o > 0 and 10*o >= 9*r
 
     @property
     def usable(self):
@@ -158,17 +179,37 @@ class Week:
         return quantile(self.peaks.values(), .95) if self.peaks else 0
 
 
-def week(job, index):
+def week(job, index, shorter=False):
     lo, hi = time_at(index), time_at(index+1)
     pieces, peaks, audit = [], {}, Counter()
     samples = []
     running_us = observed_us = 0
-    for inst in sorted(job.events):
-        events = job.events[inst]
+    measurements = []
+    for (_,event),copies in job.event_copies.items():
+        if lo<=event[0]<hi or (index==0 and event[0]<ORIGIN):
+            audit["event_rows"] += copies
+            audit["duplicate_event_rows"] += copies-1
+    for inst in sorted(job.instances()):
+        events = job.events.get(inst, ())
         episodes, _, _ = states(events, hi, audit, lo)
         episodes = [(s,e,m) for s,e,m in episodes if e>lo]
         running_us += sum(e-max(lo,s) for s,e,_ in episodes)
-        rows = sorted((r for r in job.readings(inst, lo-WINDOW, hi) if r[1]>r[0]),
+        raw = job.readings(inst, lo-WINDOW, hi)
+        unique = set()
+        for row in raw:
+            s,e = row[:2]
+            copies = job.multiplicities.get((inst,row),1)
+            if e > lo or e == lo == ORIGIN:
+                duration = max(0,e-s)
+                audit["input_rows"] += copies
+                audit["input_us"] += duration*copies
+                audit["duplicate_rows"] += copies-1
+                audit["duplicate_us"] += duration*(copies-1)
+                if e<=s:
+                    audit["nonpositive_rows"] += 1
+            if e>s:
+                unique.add(row)
+        rows = sorted(unique,
                       key=lambda r:(r[0],r[1]))
         previous_end = episode_index = 0
         for i,(s,e,m,cpu,_) in enumerate(rows):
@@ -178,28 +219,56 @@ def week(job, index):
                 episode_index += 1
             if e <= lo:
                 continue
-            if overlap or e-s != WINDOW or cpu is None or not math.isfinite(cpu) or cpu<0:
+            reason = None
+            if overlap:
+                reason = "overlap"
+            elif e-s != WINDOW and not (shorter and e-s < WINDOW):
+                reason = "wrong_duration"
+            elif cpu is None or not math.isfinite(cpu) or cpu<0:
+                reason = "invalid_cpu"
+            if reason:
+                audit[reason+"_rows"] += 1
+                audit[reason+"_us"] += e-s
                 audit["invalid_or_overlapping_windows"] += 1
                 continue
             if episode_index == len(episodes):
                 audit["outside_episode"] += 1
+                audit["outside_episode_us"] += e-s
                 continue
             a,b,machine = episodes[episode_index]
-            if m != machine or s<a or e>b:
-                audit["outside_episode"] += 1
+            if m != machine and a<=s and b>=e:
+                audit["wrong_machine_rows"] += 1
+                audit["wrong_machine_us"] += e-s
                 continue
+            if s<a or e>b:
+                audit["outside_episode"] += 1
+                audit["outside_episode_us"] += e-s
+                continue
+            audit["accepted_rows"] += 1
+            audit["measured_zero_rows"] += cpu==0
+            audit["late_us"] += max(0,lo-s)
+            measurement = (inst,s,e)
             s = max(lo,s)
-            samples.append((e-lo, cpu, (e-s)/WINDOW))
+            samples.append((e-lo, float(cpu), (e-s)/WINDOW))
             while s < e:
                 h = (s-lo)//HOUR
                 end = min(e,lo+(h+1)*HOUR)
+                measurements.append(measurement)
                 pieces.append((h,inst,cpu,(end-s)/HOUR))
                 peaks[h,inst] = max(cpu,peaks.get((h,inst),0))
                 observed_us += end-s
                 s = end
     if observed_us > running_us:
         raise ValueError("Exposure exceeds running time")
-    return Week(lo,pieces,peaks,running_us/HOUR,observed_us/HOUR,audit,samples)
+    audit["accepted_us"] = observed_us
+    return Week(lo,pieces,peaks,running_us/HOUR,observed_us/HOUR,audit,samples,measurements,running_us,observed_us)
+
+
+def frequency_hours(week):
+    durations = defaultdict(int)
+    for h,j,_,d in week.pieces:
+        durations[h,j] += round(d*HOUR)
+    return {k:x for k,x in week.peaks.items() if durations[k]==HOUR}
 
 
 def initial(job, cutoff):

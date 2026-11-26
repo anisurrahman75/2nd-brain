@@ -134,7 +134,7 @@ def main():
     p.add_argument("--issue", type=int, default=1815000000000)
     p.add_argument("--cores-per-unit", type=Decimal, default=Decimal(20))
     p.add_argument("--shape", type=Path, default=HERE/"load.csv")
-    p.add_argument("--seconds-per-hour", type=int, default=10)
+    p.add_argument("--seconds-per-hour", type=int, default=15)
     p.add_argument("--reps", type=int, choices=range(3, 6), default=3)
     p.add_argument("--seed", type=int, default=20261124)
     p.add_argument("--name", required=True, help="new output directory name under lab state")

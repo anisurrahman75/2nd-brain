@@ -34,7 +34,7 @@ Autopilot~\cite{rzadca2020autopilot} & Job limits & Rolling update & Usage and c
 VPA~\cite{kubernetes2026vpa} & Container requests & Rolling update & Container samples & --- & --- & --- \\
 Shrunken-SAA~\cite{gupta2022pooling} & Order quantity in inventory study & Per decision & Item samples & Pooled anchor & --- & --- \\
 Quasar~\cite{delimitrou2014quasar} & Resources and placement & Admission, then revision & Brief profiling & Other workload profiles & --- & --- \\
-AWARE & Autoscaling action & Online control & Target interactions & Policy transfer & --- & --- \\
+AWARE~\cite{qiu2023aware} & Autoscaling action & Online control & Target interactions & Policy transfer & --- & --- \\
 Theta-Scan~\cite{berral2021thetascan} & Vertical sizing & Forecast interval & Recurrent load & --- & --- & --- \\
 Resource Central~\cite{cortez2017resourcecentral} & VM placement support & VM arrival & None at arrival & Fleet and subscription history & --- & --- \\
 Seagull~\cite{poppe2020seagull} & Backup timing & Day ahead & Server load & Shared fit tested & --- & --- \\
@@ -63,6 +63,11 @@ and interference sensitivity~\cite{delimitrou2014quasar}. These systems
 motivate strong cold-start controls. A recurring job's previous execution
 can carry information that an unrelated peer of similar size lacks, which
 makes donor support and family identity part of the comparison.
+
+AWARE uses reinforcement learning to transfer an autoscaling policy to new
+workloads~\cite{qiu2023aware}. Its reported $5.5\times$ speedup over a
+transfer-learning baseline measures generic policy adaptation. The study
+does not establish that speedup specifically for vertical scaling.
 
 Theta-Scan chooses recurrent periods using held-out errors and measures
 both frequency and integrated degree of provisioning errors~\cite{berral2021thetascan}.

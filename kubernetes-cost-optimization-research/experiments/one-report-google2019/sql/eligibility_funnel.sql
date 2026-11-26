@@ -1,4 +1,31 @@
-WITH RECURSIVE
+-- Propagate only improved minimum labels. Each frontier contains at most
+-- one label per node, including parent IDs without their own metadata.
+CREATE TEMP TABLE edges AS
+WITH seen AS (
+  SELECT collection_id,parent_collection_id,user,collection_logical_name
+  FROM `google.com:google-cluster-data.clusterdata_2019_CELL.collection_events`
+  WHERE collection_type=0 AND time<=1815000000000
+), links AS (
+  SELECT collection_id,parent_collection_id AS peer FROM seen WHERE parent_collection_id!=0
+  UNION DISTINCT
+  SELECT collection_id,MIN(collection_id) OVER(PARTITION BY user,collection_logical_name)
+  FROM seen WHERE user!='' AND collection_logical_name!=''
+)
+SELECT collection_id,peer FROM links WHERE collection_id!=peer
+UNION DISTINCT SELECT peer,collection_id FROM links WHERE collection_id!=peer;
+
+CREATE TEMP TABLE families AS SELECT DISTINCT collection_id,collection_id AS family FROM edges;
+CREATE TEMP TABLE frontier AS SELECT * FROM families;
+WHILE EXISTS (SELECT 1 FROM frontier) DO
+  CREATE OR REPLACE TEMP TABLE improved AS
+    SELECT e.peer AS collection_id, MIN(v.family) AS family
+    FROM frontier v JOIN edges e USING(collection_id) JOIN families f ON f.collection_id=e.peer
+    WHERE v.family<f.family GROUP BY e.peer;
+  UPDATE families f SET family=i.family FROM improved i WHERE f.collection_id=i.collection_id;
+  CREATE OR REPLACE TEMP TABLE frontier AS SELECT * FROM improved;
+END WHILE;
+
+WITH
 -- INCLUDE cohort.inc.sql
 , bounds AS (
   SELECT collection_type,collection_id, MIN(time) first_event, MAX(time) last_event,
@@ -8,38 +35,25 @@ WITH RECURSIVE
   SELECT collection_id,
     IF(COUNT(DISTINCT NULLIF(user,''))=1,MAX(NULLIF(user,'')),NULL) AS usr,
     IF(COUNT(DISTINCT NULLIF(collection_logical_name,''))=1,MAX(NULLIF(collection_logical_name,'')),NULL) AS logical,
-    IF(COUNT(DISTINCT NULLIF(parent_collection_id,0))=1,MAX(NULLIF(parent_collection_id,0)),NULL) AS parent,
+    COUNTIF(NULLIF(user,'') IS NOT NULL AND NULLIF(collection_logical_name,'') IS NOT NULL)>0 AS has_pair,
     COUNT(DISTINCT NULLIF(user,''))>1 OR COUNT(DISTINCT NULLIF(collection_logical_name,''))>1
       OR COUNT(DISTINCT NULLIF(parent_collection_id,0))>1 AS ambiguous,
     ARRAY_AGG(vertical_scaling IGNORE NULLS ORDER BY time DESC,vertical_scaling LIMIT 1)[SAFE_OFFSET(0)] AS scaling,
     LOGICAL_OR(COALESCE(alloc_collection_id,0)!=0) AS uses_alloc
   FROM collections WHERE collection_type=0 AND time<=1815000000000 GROUP BY collection_id
-), links AS (
-  SELECT collection_id,parent AS peer FROM meta WHERE parent IS NOT NULL AND parent!=collection_id
-  UNION DISTINCT
-  SELECT collection_id,MIN(collection_id) OVER(PARTITION BY usr,logical) FROM meta
-  WHERE usr IS NOT NULL AND logical IS NOT NULL
-), edges AS (
-  SELECT collection_id,peer FROM links WHERE collection_id!=peer
-  UNION DISTINCT SELECT peer,collection_id FROM links WHERE collection_id!=peer
 ), reports AS (
   SELECT i.collection_id,h.covered AND h.days_seen=7 AND h.positive_scale AS next_history
   FROM issuable i JOIN weekly h ON h.collection_id=i.collection_id AND h.w=2
   WHERE i.w=1 AND h.covered
-), paths AS (
-  SELECT collection_id,collection_id AS node,[collection_id] AS visited FROM reports
-  UNION ALL
-  SELECT p.collection_id,e.peer, ARRAY_CONCAT(p.visited,[e.peer]) FROM paths p
-  JOIN edges e ON e.collection_id=p.node WHERE e.peer NOT IN UNNEST(p.visited)
-), families AS (
-  SELECT collection_id,MIN(node) AS family FROM paths GROUP BY collection_id
 ), donors AS (
-  SELECT r.*,m.* EXCEPT(collection_id),f.family,NOT m.ambiguous AND m.logical IS NOT NULL AND m.usr IS NOT NULL AS identifiable
-  FROM reports r JOIN meta m USING(collection_id) JOIN families f USING(collection_id)
+  SELECT r.*,m.* EXCEPT(collection_id),COALESCE(f.family,r.collection_id) AS family,
+         COALESCE(NOT m.ambiguous AND m.has_pair,FALSE) AS identifiable
+  FROM reports r LEFT JOIN meta m USING(collection_id) LEFT JOIN families f USING(collection_id)
 ), support AS (
-  SELECT d.collection_id,COUNTIF(b.identifiable AND d.identifiable AND b.family!=d.family) unrelated,
-    COUNTIF(b.identifiable AND d.identifiable AND b.usr=d.usr AND b.logical=d.logical) related
-  FROM donors d LEFT JOIN donors b ON b.collection_id!=d.collection_id GROUP BY d.collection_id
+  SELECT collection_id,next_history,
+    IF(identifiable,COUNTIF(identifiable) OVER ()-COUNTIF(identifiable) OVER (PARTITION BY family),0) AS unrelated,
+    IF(identifiable,COUNTIF(identifiable) OVER (PARTITION BY usr,logical)-1,0) AS related
+  FROM donors
 ), metrics AS (
   SELECT CONCAT('collection_type_',COALESCE(CAST(collection_type AS STRING),'unknown')) metric,COUNT(*) value
   FROM bounds GROUP BY metric
@@ -57,7 +71,11 @@ WITH RECURSIVE
   UNION ALL SELECT 'day21_unknown_family_jobs',COUNTIF(NOT identifiable) FROM donors
   UNION ALL SELECT 'day21_related_supported',COUNTIF(related>0) FROM support
   UNION ALL SELECT 'day21_unrelated_supported',COUNTIF(unrelated>0) FROM support
-  UNION ALL SELECT CONCAT('day21_vertical_',CAST(COALESCE(scaling,0) AS STRING)),COUNT(*) FROM donors GROUP BY scaling
+  UNION ALL SELECT CONCAT('day21_vertical_',COALESCE(CAST(scaling AS STRING),'unknown')),COUNT(*) FROM donors GROUP BY scaling
+  UNION ALL SELECT CONCAT('day21_target_',CAST(collection_id AS STRING),'_unrelated'),unrelated FROM support
+  UNION ALL SELECT CONCAT('day21_target_',CAST(collection_id AS STRING),'_related'),related FROM support
+  UNION ALL SELECT CONCAT('day21_target_',CAST(collection_id AS STRING),'_update'),CAST(next_history AS INT64) FROM support
+  UNION ALL SELECT CONCAT('observed_instance_hours_week_',CAST(w AS STRING)),SUM(observed_instance_hours) FROM coverage GROUP BY w
   UNION ALL SELECT 'eligible_days7_28', COUNT(*)
   FROM reports JOIN weekly USING(collection_id) WHERE next_history AND w=3 AND covered
   UNION ALL SELECT CONCAT('observed_instance_time_week_',CAST(w AS STRING)),SUM(observed_us)/3600000000 FROM coverage GROUP BY w

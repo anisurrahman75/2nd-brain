@@ -2,9 +2,9 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_CEILING
+from decimal import Decimal, ROUND_CEILING, localcontext
+from fractions import Fraction
 from functools import lru_cache
-import math
 from statistics import mean, median
 from zoneinfo import ZoneInfo
 
@@ -12,7 +12,7 @@ from trace import HOUR, ORIGIN, WEEK, WINDOW, quantile
 
 TAUS = (.80, .90, .95, .99)
 GRID = tuple((q,k) for q in reversed(TAUS) for k in (1,2,4))
-EPS = .05
+EPS = Fraction(1, 20)
 ZONES = dict(zip("abcdefgh", ["America/New_York","America/Chicago","America/New_York",
              "America/New_York","Europe/Helsinki","America/Chicago","Asia/Singapore","Europe/Brussels"]))
 
@@ -27,22 +27,30 @@ def local(h, zone):
 @lru_cache(None)
 def weight(left,right):
     gap = abs(left[0]-right[0])
-    return math.exp(-min(gap,24-gap)/12 - (left[1]!=right[1]))
+    # Fixed-point kernel weights. Each approximation errs by at most one
+    # unit in 10**26. All subsequent accumulation and comparisons are exact.
+    with localcontext() as context:
+        context.prec = 50
+        exponent = -Decimal(min(gap,24-gap))/12 - int(left[1]!=right[1])
+        return int((exponent.exp()*10**26).to_integral_value())
 
 
 def kernel(samples, key, q):
-    weights = [weight(key,s) for _,s in samples]
-    target = sum(weights)*q
-    total = 0.
-    for (x,_),w in zip(samples, weights):
-        total += w
-        if total >= target:
+    groups = defaultdict(int)
+    for x, calendar in samples:
+        groups[x] += weight(key, calendar)
+    target = Fraction(str(q)) * sum(groups.values())
+    cumulative = 0
+    for x, mass in groups.items():  # samples are sorted by CPU
+        cumulative += mass
+        if cumulative >= target:
             return x
     return samples[-1][0]
 
 
 def rounded(x):
-    return float(Decimal(str(x)).quantize(Decimal(".0001"), rounding=ROUND_CEILING))
+    ticks = int((Decimal(str(x))*10000).to_integral_value(rounding=ROUND_CEILING))
+    return ticks / 10000
 
 
 def decayed_percentile(samples, end, half_life, q, load_weighted):
@@ -96,8 +104,8 @@ class Forecast:
             by_hour[h].append(x)
         self.samples = sorted(samples)
         early.sort()
-        base = {key:kernel(early,key,.5) for _,key in set(late)}
-        self.delta = median(x-base[key] for x,key in late)
+        base = {key:kernel(early,key,.5) for key in {k for _,k in late}}
+        self.delta = median(Decimal(str(x))-Decimal(str(base[key])) for x,key in late)
         self.scale = history.scale
         self.external = {
             "p95": (rounded(self.scale),)*168,
@@ -110,7 +118,7 @@ class Forecast:
     def schedule(self, policy):
         q,k = policy
         if q not in self.cache:
-            fit = {t:max(0,kernel(self.samples,t,q)+self.delta) for t in set(self.target)}
+            fit = {t:max(0,Decimal(str(kernel(self.samples,t,q)))+self.delta) for t in set(self.target)}
             self.cache[q] = [fit[t] for t in self.target]
         v = self.cache[q]
         width = 24//k
@@ -138,29 +146,44 @@ class Score:
 
     @property
     def pair(self):
-        return self.hits/self.count, self.cost
+        return Fraction(self.hits,self.count), self.cost
 
 
 def score(sched,start,week,scale):
-    changes = sum(a!=b for a,b in zip((start,)+sched,sched))
+    requests = {v:Decimal(str(v)) for v in set(sched)}
+    def tick(value):
+        scaled = value*10000
+        return int(scaled) if scaled==scaled.to_integral_value() else scaled
+    tick_values = {v:tick(value) for v,value in requests.items()}
+    ticks = tuple(tick_values[v] for v in sched)
+    # The observed starting request and a carried value can be off-grid.
+    changes = sum(a!=b for a,b in zip((Decimal(str(start))*10000,)+ticks,ticks))
     r = v = 0.
-    hits = sum(x>sched[h] for (h,_),x in week.peaks.items())
+    hits = sum(Decimal(str(x))>requests[sched[h]] for (h,_),x in week.peaks.items())
     excess = []
-    for h,_,x,duration in week.pieces:
-        v += max(0,x-sched[h])*duration
+    previous = None
+    for i,(h,_,x,duration) in enumerate(week.pieces):
+        segment = (week.measurements[i] if week.measurements else i, sched[h])
+        difference = float(Decimal(str(x))-requests[sched[h]])
+        v += max(0,difference)*duration
         r += sched[h]*duration
-        if x>sched[h]:
-            excess.append(x-sched[h])
+        if difference>0 and segment != previous:
+            excess.append(difference)
+        previous = segment
     return Score(r,hits,len(week.peaks),v,week.exposure,changes,
-                 r/(scale*week.exposure)+.005*changes, quantile(excess,.95) if excess else 0.)
+                 r/(float(scale)*week.exposure)+.005*changes, quantile(excess,.95) if excess else 0.)
+
+
+def frequency(value):
+    return value if isinstance(value,Fraction) else Fraction(str(value))
 
 
 def average(vectors):
-    return {p:(mean(v[p][0] for v in vectors), mean(v[p][1] for v in vectors)) for p in GRID}
+    return {p:(mean(frequency(v[p][0]) for v in vectors), mean(v[p][1] for v in vectors)) for p in GRID}
 
 
 def choose(vector, fallback=None, grid=GRID):
-    feasible = [p for p in grid if vector[p][0]<=EPS]
+    feasible = [p for p in grid if frequency(vector[p][0])<=EPS]
     if feasible:
         return min(feasible,key=lambda p:vector[p][1]),False
     if fallback is None:
@@ -169,7 +192,8 @@ def choose(vector, fallback=None, grid=GRID):
 
 
 def shrink(prior,update,n=2):
-    return {p:tuple((n*x+y)/(n+1) for x,y in zip(prior[p],update[p])) for p in GRID}
+    return {p:((n*frequency(prior[p][0]) + frequency(update[p][0]))/(n+1),
+               (n*prior[p][1]+update[p][1])/(n+1)) for p in GRID}
 
 
 def track(q,f):

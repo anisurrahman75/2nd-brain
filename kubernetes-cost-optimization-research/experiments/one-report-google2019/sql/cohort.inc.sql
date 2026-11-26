@@ -20,7 +20,7 @@ ticks AS (
 states AS (
   SELECT *, LEAD(time,1,2419800000000) OVER stream AS until_time,
     LAST_VALUE(IF(ambiguous OR request_cpu IS NOT NULL,
-                  STRUCT(IF(ambiguous OR request_cpu < 0,NULL,request_cpu) AS cpu),NULL)
+                  STRUCT(IF(ambiguous OR IS_INF(request_cpu) OR IS_NAN(request_cpu) OR request_cpu < 0,NULL,request_cpu) AS cpu),NULL)
                IGNORE NULLS) OVER stream AS last_request,
     ambiguous OR (type IN (3,10) AND COALESCE(machine_id,0)=0) AS unknown_state,
     IF(NOT ambiguous AND type IN (3,10),machine_id,NULL) AS running_machine
@@ -85,7 +85,7 @@ coverage AS (
   FROM hourly GROUP BY w,collection_id
 ),
 weekly AS (
-  SELECT r.*,c.* EXCEPT(w,collection_id), COALESCE(c.observed_us>=.9*r.running_us,FALSE) AS covered
+  SELECT r.*,c.* EXCEPT(w,collection_id), COALESCE(c.observed_us>0 AND r.running_us>0 AND 10*CAST(c.observed_us AS NUMERIC)>=9*CAST(r.running_us AS NUMERIC),FALSE) AS covered
   FROM running r LEFT JOIN coverage c USING(w,collection_id)
 ),
 initial AS (
@@ -97,8 +97,4 @@ initial AS (
 issuable AS (
   SELECT w,collection_id FROM weekly JOIN initial USING(w,collection_id)
   WHERE covered AND days_seen=7 AND positive_scale AND missing_req=0 AND different_req=1
-),
-cohort AS (
-  -- Include candidates on first-issue history alone. Never condition donors on day-28 survival.
-  SELECT DISTINCT collection_id FROM issuable WHERE w IN (0,1)
 )

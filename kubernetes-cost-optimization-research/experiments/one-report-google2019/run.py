@@ -3,9 +3,11 @@
 import argparse
 from collections import defaultdict
 from dataclasses import dataclass, field
-from contextlib import closing
+from contextlib import closing, contextmanager
 from tempfile import TemporaryDirectory
 from spool import Spool
+from diagnostics import diagnostics, scaling
+from stats import transitions
 from math import log
 from hashlib import sha256
 import json
@@ -15,10 +17,10 @@ from types import MappingProxyType
 
 from policies import (GRID, EPS, ZONES, Forecast, average, choose, external, score, shrink,
                       snap, track)
-from trace import identities, initial, load_rows, time_at, week
+from trace import frequency_hours, identities, initial, load_rows, time_at, week
 
 METHODS = ("P","E","E-fixedK","last-winner","refresh","matched","related","peer3",
-           "Q-grid","Q-cont","p95","p99","last-hour","Autopilot-style","VPA-style")
+           "matched-next","Q-grid","Q-cont","p95","p99","last-hour","Autopilot-style","VPA-style")
 
 
 @dataclass
@@ -58,7 +60,8 @@ def three_peers(candidates, families):
 
 def decide(i, prev, prior, p, pool, ids, spread, priors):
     policy = dict.fromkeys(METHODS, p)
-    info = {}
+    info = {"refresh_frequency":{str(a):float(pool[a][0]) for a in GRID},
+            "refresh_reports":len(prev)}
     rec = prev[i]
     xy = rec.feature
     source = {m:rec.vector for m in ("E","E-fixedK","last-winner")}
@@ -74,12 +77,14 @@ def decide(i, prev, prior, p, pool, ids, spread, priors):
     unrelated = [v for v in matches if ids[i][1]!=ids[v[1]][1]]
     peers = three_peers(unrelated,ids)
     relatives = [v for v in matches if ids[i][0]==ids[v[1]][0]]
-    for m, chosen in (("matched",unrelated[:1]),("peer3",peers),("related",relatives[:1])):
+    for m, chosen in (("matched",unrelated[:1]),("matched-next",unrelated[1:2]),("peer3",peers),("related",relatives[:1])):
         info[m] = [(j,d) for d,j in chosen]
         if chosen:
             source[m] = average([prev[j].vector for _,j in chosen])
         else:
             info[m+"_fallback"] = True
+    info.update(family=ids[i][1], unrelated_count=len(unrelated), related_count=len(relatives),
+                donor_age_hours={m:0 for m in ("matched","matched-next","related","peer3") if info[m]})
     for m,v in source.items():
         scorevec = shrink(prior,v,0 if m=="last-winner" else 2)
         grid = tuple(a for a in GRID if m!="E-fixedK" or a[1]==p[1])
@@ -111,26 +116,48 @@ def score_hindsight(rec, prevrec):
     rec.result["O"] = candidate[best]
     rec.policy["O"] = best
     rec.metrics["O_start"] = prevrec.grid_ends[best]
+    rec.metrics["O_path_starts"] = [prevrec.start, prevrec.grid_ends[best]]
 
 
-def replay(jobs, pilot=True, archive=None):
+def replay(jobs, pilot=True, archive=None, issue_archive=None, manifest=None,
+           development=None, pdt=False, shorter=False, full_hours=False):
+    if not pilot:
+        if not isinstance(jobs, Spool):
+            raise ValueError("confirmation requires a verified export manifest")
+        jobs.verify(manifest)
+
+    def history(job, t):
+        return week(job,t,shorter=shorter)
+
+    def outcome(job,t):
+        w = history(job,t)
+        if full_hours:
+            w.peaks = frequency_hours(w)
+        return w
     def items(cell, metadata=False, include=None):
         if isinstance(jobs, Spool):
             return jobs.items_for(cell, metadata, include)
         return ((key, jobs[key]) for key in sorted(jobs) if key[0] == cell and (include is None or include(key[1])))
 
     dev, xs = [], []
+    counts = {}
     for cell in ("a" if pilot else "bc"):
+        counts[cell] = 0
         for (_, i), job in items(cell, include=(lambda i: i%2 == 0) if pilot else None):
-            h = week(job, 0)
+            h = history(job, 0)
             start = initial(job,time_at(1))
             if not h.usable or start is None:
                 continue
-            f = Forecast(h,time_at(1),ZONES[cell])
-            t = week(job,1)
-            if t.covered:
+            f = Forecast(h,time_at(1),"America/Los_Angeles" if pdt else ZONES[cell])
+            t = outcome(job,1)
+            if t.covered and t.peaks:
+                counts[cell] += 1
                 dev.append({p:s.pair for p,s in audit_grid(f,start,t).items()})
                 xs.append((log(h.scale),log(h.exposure)))
+    if development is not None:
+        development.update(counts)
+    if not pilot and not all(counts.values()):
+        raise ValueError(f"Empty required development stratum {counts}; record a protocol decision")
     if not dev:
         raise ValueError("No evaluable monolithic development week")
     prior = average(dev)
@@ -148,27 +175,34 @@ def replay(jobs, pilot=True, archive=None):
             today = {}
             include = prev.__contains__ if t == 3 else (lambda i: not pilot or i%2 == 1)
             for (c,i),job in items(cell, include=include):
-                if not job.events:
-                    continue
-                h = week(job,t-1)
+                h = history(job,t-1)
                 s = initial(job,time_at(t)) if t==2 else prev[i].ends["E"]
+                starts = {m:(s if t==2 else prev[i].ends[m]) for m in METHODS}
+                issue = dict(cell=cell,id=i,issue=time_at(t),starts=starts,vertical_scaling=scaling(job,time_at(t)))
                 if s is None or not h.usable:
+                    if issue_archive:
+                        issue_archive(dict(**issue,action="abstain",retained=starts))
                     coverage.append((cell,i,t,"abstain",h.running,h.exposure))
                     continue
-                fc = Forecast(h,time_at(t),ZONES[cell])
+                fc = Forecast(h,time_at(t),"America/Los_Angeles" if pdt else ZONES[cell])
                 selected,meta = decide(i,prev,prior,pooled,pool,ids,spread,qs[i]) if t==3 else (
                     dict.fromkeys(METHODS,pooled),{})
-                starts = {m:(s if t==2 else prev[i].ends[m]) for m in METHODS}
                 schedules = {m:(external(m,fc,starts[m]) if m in fc.external else fc.schedule(selected[m]))
                              for m in METHODS}
                 if t==2:
                     assert schedules["E"]==schedules["P"]
                 # No method is passed current outcome: only now can the evaluator open its window.
-                f = week(job,t)
-                coverage.append((cell,i,t,"closed" if f.covered else "attrition",f.running,f.exposure))
+                if issue_archive:
+                    issue_archive(dict(**issue,action="issue",
+                        grid_start=starts["E"],policy={m:p for m,p in selected.items() if m not in fc.external},
+                        grid={str(p):transitions(fc.schedule(p)) for p in GRID},
+                        issued={m:transitions(v) for m,v in schedules.items()}))
+                f = outcome(job,t)
+                evaluable = f.covered and bool(f.peaks)
+                coverage.append((cell,i,t,"closed" if evaluable else "attrition",f.running,f.exposure))
 
                 vector, result = {}, {}
-                if f.covered:
+                if evaluable:
                     # Identical schedules with the same initial request have identical scores.
                     cache = {}
                     def evaluate(schedule, start):
@@ -180,27 +214,28 @@ def replay(jobs, pilot=True, archive=None):
                     result = {m:evaluate(schedules[m], starts[m]) for m in METHODS}
                 rec = Closed(s,(log(h.scale),log(h.exposure)),selected,
                     MappingProxyType(schedules),result,vector,fc,f,meta)
-                rec.metrics.update(starts=starts,issue=time_at(t),
+                rec.metrics.update(vertical_scaling=issue["vertical_scaling"],starts=starts,issue=time_at(t),
                     distinct=len({fc.schedule(a) for a in GRID}), prior_exposure=h.exposure)
                 # A job can use an alloc without sharing its logical job identity.
                 rec.metrics["seen_in_alloc"] = any(row[0] <= time_at(t) and row[5]
                                                    for row in job.meta if len(row) > 5)
                 for name in fc.external:
                     rec.policy.pop(name)  # A flat or historical rule is independent of P.
-                if t==3 and f.covered:
+                if t==3 and evaluable:
                     score_hindsight(rec, prev[i])
                 if archive:
                     archive(t, cell, i, rec)
-                if not f.covered:
+                if not evaluable:
                     continue
                 rec.ends = {m:v[-1] for m,v in schedules.items()}
                 rec.grid_ends = {p:fc.schedule(p)[-1] for p in GRID}
-                rec.used = sum(x*d for _,_,x,d in f.pieces)
+                rec.used = sum(float(x)*d for _,_,x,d in f.pieces)
                 rec.differs = {m:v != schedules["E"] for m,v in schedules.items()}
                 if archive:
                     rec.forecast = None
                     f.pieces.clear()
                     f.samples.clear()
+                    f.measurements.clear()
                     f.peaks.clear()
                     rec.sched = {}
                 today[i] = rec
@@ -210,14 +245,34 @@ def replay(jobs, pilot=True, archive=None):
     return pooled,records,coverage
 
 
+@contextmanager
+def open_journals(directory):
+    # A repeated run keeps earlier issue evidence, including interrupted runs.
+    run_number = 1
+    while True:
+        suffix = "" if run_number==1 else f"-{run_number}"
+        try:
+            issues = (directory/f"issues{suffix}.ndjson").open("x")
+            break
+        except FileExistsError:
+            run_number += 1
+    with issues, (directory/f"closes{suffix}.ndjson").open("x") as closes:
+        yield issues, closes
+
+
 def main():
-    from stats import report, ledger_entry
+    from stats import report, ledger_entry, writejson
     from synthetic import rows, large_rows
     p = argparse.ArgumentParser(description=__doc__)
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--synthetic",action="store_true")
     g.add_argument("--synthetic-large", type=int, metavar="COLLECTIONS")
     g.add_argument("--input", nargs="+",type=Path)
+    p.add_argument("--manifest",type=Path,help="source counts by cell and kind, required for confirmation")
+    p.add_argument("--diagnostics-only",action="store_true")
+    p.add_argument("--pdt",action="store_true")
+    p.add_argument("--full-hours",action="store_true")
+    p.add_argument("--shorter",action="store_true")
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--phase",choices=["pilot","confirm"], default="pilot")
     p.add_argument("--draws",type=int,default=10000)
@@ -238,22 +293,53 @@ def main():
             for path in a.input:
                 with path.open() as f:
                     for line in f:
-                        yield json.loads(line)
+                        yield json.loads(line,parse_float=str)
     digest = sha256()
     def hashing():
         for r in source():
             digest.update(json.dumps(r,sort_keys=True, separators=(",",":")).encode()+b"\n")
             yield r
+    manifest = json.loads(a.manifest.read_text()) if a.manifest else None
     a.out.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=a.out) as scratch:
         scratch = Path(scratch)
         jobs = Spool(scratch/"rows.db", hashing())
-        with closing(jobs.db), (scratch/"ledger.ndjson").open("w") as ledger:
+        if a.phase=="confirm":
+            jobs.verify(manifest)
+        def publish_diagnostics():
+            diag=diagnostics(jobs.items_for,"a" if a.phase=="pilot" else "bcdefgh",a.phase=="pilot",
+                             shorter=a.shorter,full_hours=a.full_hours,pdt=a.pdt)
+            writejson(a.out/"diagnostics.json",diag)
+            return {cell:values["audit_by_week"] for cell,values in diag.items()}
+        if a.diagnostics_only:
+            publish_diagnostics()
+            jobs.db.close()
+            return
+        development={}
+        label = "SYNTHETIC — not evidence" if synthetic else f"Observed {a.phase} cohort"
+        with closing(jobs.db), open_journals(a.out) as (issues,closes), (scratch/"ledger.ndjson").open("w") as ledger:
+            journals = dict(issues=Path(issues.name).name,closes=Path(closes.name).name)
             def archive(t, cell, ident, rec):
-                print(json.dumps(ledger_entry(cell, ident, rec, synthetic, a.phase)), file=ledger)
-            pooled, rec, cover = replay(jobs, a.phase=="pilot", archive)
+                entry = ledger_entry(cell, ident, rec, synthetic, a.phase)
+                key = dict(cell=cell,id=ident,issue=entry["issue"],label=label)
+                print(json.dumps(dict(**key,action="close",disposition=entry["disposition"],
+                    issued_scores=entry["issued_scores"],scores=entry["scores"])),file=closes,flush=True)
+                if entry["oracle"] is not None:
+                    print(json.dumps(dict(**key,action="retrospective",score=entry["oracle"],
+                        policy=rec.policy["O"],starts=rec.metrics["O_path_starts"])),file=closes,flush=True)
+                print(json.dumps(entry), file=ledger)
+            def persist_issue(issue):
+                print(json.dumps(dict(issue,label=label)),file=issues,flush=True)
+            try:
+                pooled, rec, cover = replay(jobs, a.phase=="pilot", archive, persist_issue,
+                                            manifest,development,a.pdt,a.shorter,a.full_hours)
+            finally:
+                if development:
+                    writejson(a.out/"development.json",development)
+            input_audit=publish_diagnostics()
         report(scratch, pooled, rec, cover, a.draws, synthetic, digest.hexdigest(), a.phase,
-               archived=True)
+               archived=True, development=development,input_audit=input_audit,journals=journals,
+               variants=dict(pdt=a.pdt,full_hours=a.full_hours,shorter=a.shorter))
         for name in ("ledger.ndjson", "summary.json", "report.md"):
             (scratch/name).replace(a.out/name)
 
