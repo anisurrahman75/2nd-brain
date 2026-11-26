@@ -51,7 +51,7 @@ Size the local scratch volume for the indexed input and output together. Peak RA
 
 - [ ] Read the [schema](https://github.com/google/cluster-data/blob/master/clusterdata_trace_format_v3.proto). Confirm cell and region. Time zero is an initial state. Start time 600,000,000 microseconds belongs to day zero.
 - [ ] Render the query locally. The next command, for an operator authorized to check it in BigQuery, estimates bytes without requesting rows. Repeat for each query. Only one cell is referenced. Projecting the CPU leaf avoids selecting the large histogram arrays. Inspect the actual partitions and clustering. A timestamp filter or join need not reduce the scan. Compare the collection-only baseline with the 3-table plans. Use an explicit maximum_bytes_billed against a reviewed estimate before anyone launches a data job.
-- [ ] Confirm the event-only estimates use the paper’s denominator. Take duration from each first event to its final event, capped at the trace end for active jobs. The query uses first non-null scaling fields. Match 48 whole-trace jobs, 85.3% at ≤1000s, and 0.0/6.8/66.6/26.6% for unknown/off/user-constrained/fully automated. Record the scope of any mismatch. [Tables 3 and 4 and §4.2](https://arxiv.org/abs/2205.11582)
+- [ ] Confirm the event-only estimates use the paper’s denominator. Cell a is pinned for comparison. Count observed duration from the first event, clipped to trace start, through the final terminal event or the observation endpoint. Report the same bins using the maximum in-window job event as the alternative endpoint. The query uses first non-null scaling fields. Match 48 whole-trace jobs, 85.3% at ≤1000s, and 0.0/6.8/66.6/26.6% for unknown/off/user-constrained/fully automated. Record the scope of any mismatch. [Tables 3 and 4 and §4.2](https://arxiv.org/abs/2205.11582)
 - [ ] Export complete data as NEWLINE_DELIMITED_JSON, keeping 64-bit keys and the count from the source query. Validate a rescheduled instance, exposure, and missingness in the cell-a export. The reports are illustrative until that audit finishes.
 
 Follow the [first-cell validation checklist](first-cell-checklist.md) before scoring. Operators with BigQuery authorization can use the wrapper below from this directory. The first command renders and dry-runs the named query. The second repeats the estimate and submits the same SQL only if it fits the operator's positive integer cap in bytes.
@@ -65,7 +65,7 @@ The wrapper uses the operator's configured billing project and location. Check b
 
 | Input to render_sql.py | Output from one cell |
 |---|---|
-| [reproduce_van_loo](sql/reproduce_van_loo.sql) | cell, dimension, category, jobs, share. Uses jobs from the whole trace. |
+| [reproduce_van_loo](sql/reproduce_van_loo.sql) | Cell a only. Each dimension and category reports the documented-end count and share, the max-event count and their signed count difference (documented minus max-event). |
 | [eligibility_funnel](sql/eligibility_funnel.sql) | cell, metric, value. Covers allocs, elapsed days, observable exposure, eligible rightsizing targets, requests, families, donors and vertical-scaling mode. |
 | [extract_cohort](sql/extract_cohort.sql) | cell, kind, collection_id, payload. See records below. |
 

@@ -87,6 +87,41 @@ class Basic(unittest.TestCase):
         self.assertAlmostEqual(track(.9,1),.99)
         self.assertEqual(choose(shrink(vec,dict.fromkeys(GRID,(1.,4))),(.9,2)),((.9,2),True))
 
+    def test_snap_midpoints(self):
+        from math import nextafter
+        for midpoint, lower, upper in [(.85, .8, .9), (.925, .9, .95), (.97, .95, .99)]:
+            self.assertEqual(snap(nextafter(midpoint, 0)), lower)
+            self.assertEqual(snap(midpoint), upper)
+            self.assertEqual(snap(nextafter(midpoint, 1)), upper)
+        self.assertEqual(snap(.8499999999999), .80)
+
+    def test_recent_calendar_keys(self):
+        from decimal import Decimal
+        from statistics import median
+        from unittest.mock import patch
+        from policies import kernel, rounded
+
+        zone = ZONES["a"]
+        peaks = {(h, j): Decimal((h % 24) + 3*j + 7*(h >= 144)) / 100
+                 for h in range(168) for j in range(1 + h % 3)}
+        history = Week(ORIGIN, [], peaks, len(peaks), len(peaks), Counter(),
+                       samples=[(168*HOUR, .3, 1)])
+        samples = sorted((x, local(h, zone)) for (h, j), x in peaks.items())
+        early = sorted((x, local(h, zone)) for (h, j), x in peaks.items() if h < 144)
+        late = [(x, local(h, zone)) for (h, j), x in peaks.items() if h >= 144]
+        delta = median(x - kernel(early, key, .5) for x, key in late)
+        with patch("policies.kernel", wraps=kernel) as calls:
+            fit = Forecast(history, time_at(1), zone)
+        self.assertCountEqual([call.args[1] for call in calls.call_args_list],
+                              {key for _, key in late})
+        self.assertEqual(fit.delta, delta)
+        for q, blocks in GRID:
+            width = 24 // blocks
+            hourly = [max(0, kernel(samples, local(168+h, zone), q) + delta) for h in range(168)]
+            expected = tuple(rounded(max(hourly[i:i+width]))
+                             for i in range(0, 168, width) for _ in range(width))
+            self.assertEqual(fit.schedule((q, blocks)), expected)
+
     def test_unit_estimate(self):
         a={"a":[(2,4,0,1,1,1,1,0,1)],"b":[(2,2,1,1,0,1,2,3,1)]}
         self.assertEqual(estimate(a)[0],.25)
@@ -99,6 +134,38 @@ class Basic(unittest.TestCase):
             self.assertIn("clusterdata_2019_a",s)
         with self.assertRaises(ValueError):
             render("extract_cohort","x")
+
+    def test_van_loo_horizons(self):
+        import sqlite3
+        from contextlib import closing
+
+        with self.assertRaises(ValueError):
+            render("reproduce_van_loo", "b")
+        sql = render("reproduce_van_loo", "a")
+        table = "`google.com:google-cluster-data.clusterdata_2019_a.collection_events`"
+        end = ORIGIN + 31 * 24 * HOUR
+        last = end - 2000 * 10**6
+        rows = [
+            (1, 0, 3, 0), (1, last, 6, 0), (1, last, 10, 0),  # terminal tie
+            (2, 0, 3, 0), (2, 2**63-1, 7, 0),                # open at end
+            (3, last-100*10**6, 4, 0),                        # final eviction
+            (4, 0, 3, 0), (4, ORIGIN+1000*10**6, 5, 0),
+            (5, ORIGIN, 3, 0), (5, ORIGIN+99*10**6, 8, 0),
+            (6, 0, 3, 1), (7, 0, 7, 0),                      # alloc, pre-trace end
+            (8, end-3000*10**6+1, 0, 0),                     # just below 1000s at max event
+        ]
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute(f"CREATE TABLE {table} (collection_id, time, type, collection_type, vertical_scaling)")
+            db.executemany(f"INSERT INTO {table} VALUES (?,?,?,?,NULL)", rows)
+            counts = {(dimension, category): (jobs, maximum, diff)
+                      for _, dimension, category, jobs, _, maximum, diff in db.execute(sql)}
+            self.assertEqual(counts["whole_trace", "true"], (1, 2, -1))
+            self.assertEqual(counts["duration_seconds", "[0,100)"], (1, 1, 0))
+            self.assertEqual(counts["duration_seconds", "[100,1000]"], (1, 3, -2))
+            # An open job starting exactly 1000s before the documented end.
+            db.execute(f"INSERT INTO {table} VALUES (9,?,3,0,NULL)", (end-1000*10**6,))
+            counts = {(dimension, category): jobs for _, dimension, category, jobs, *_ in db.execute(sql)}
+            self.assertEqual(counts["duration_seconds", "[100,1000]"], 2)
 
 
 @lru_cache(None)

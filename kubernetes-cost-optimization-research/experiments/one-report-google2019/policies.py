@@ -1,4 +1,5 @@
 """Published at cutoff: forecast, freeze windows; evaluated after closure: score."""
+from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,8 @@ from zoneinfo import ZoneInfo
 from trace import HOUR, ORIGIN, WEEK, WINDOW, quantile
 
 TAUS = (.80, .90, .95, .99)
+TAU_MIDPOINTS = tuple((Decimal(str(lo)) + Decimal(str(hi))) / 2
+                      for lo, hi in zip(TAUS, TAUS[1:]))
 GRID = tuple((q,k) for q in reversed(TAUS) for k in (1,2,4))
 EPS = Fraction(1, 20)
 ZONES = dict(zip("abcdefgh", ["America/New_York","America/Chicago","America/New_York",
@@ -104,7 +107,8 @@ class Forecast:
             by_hour[h].append(x)
         self.samples = sorted(samples)
         early.sort()
-        base = {key:kernel(early,key,.5) for key in {k for _,k in late}}
+        recent_keys = {key for _, key in late}
+        base = {key: kernel(early, key, .5) for key in recent_keys}
         self.delta = median(Decimal(str(x))-Decimal(str(base[key])) for x,key in late)
         self.scale = history.scale
         self.external = {
@@ -201,4 +205,4 @@ def track(q,f):
 
 
 def snap(q):
-    return min(reversed(TAUS),key=lambda t:round(abs(q-t),12))
+    return TAUS[bisect_right(TAU_MIDPOINTS, Decimal(str(q)))]

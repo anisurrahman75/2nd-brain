@@ -65,7 +65,7 @@ Before the pilot, resolve the blocking failures, reconcile extraction and ledger
 
 ## Resolution
 
-IDs below refer to the numbered BLOCKING (B) and IMPORTANT (I) findings. File paths are relative to this experiment. Regression tests are in `test_one_report.py` and `test_properties.py`.
+IDs below refer to the numbered BLOCKING (B), IMPORTANT (I) and MINOR (M) findings. File paths are relative to this experiment. Regression tests are in `test_one_report.py` and `test_properties.py`.
 
 - B1 — fixed. Exact count fractions survive pooling, shrinkage, feasibility and crossing comparisons. `policies.py`, `run.py`, `test_one_report.py` — `test_exact_feasibility`.
 - B2 — fixed. Metadata-free reports survive replay and the SQL donor population. `spool.py`, `sql/eligibility_funnel.sql`, both test modules — `test_absent_metadata`, `test_cyclic_funnel_and_missing_report`.
@@ -83,3 +83,6 @@ IDs below refer to the numbered BLOCKING (B) and IMPORTANT (I) findings. File pa
 - I10 — fixed. The funnel deduplicates improving frontier labels and derives donor support from counts. The export projects each source once. `sql/eligibility_funnel.sql`, `sql/cohort.inc.sql`, `sql/extract_cohort.sql`, `README.md`, `test_properties.py` — `test_cyclic_funnel_and_missing_report`, `test_extract_preserves_raw_job_population`. Physical scans still require an authorized operator estimate.
 - I11 — fixed. Conditional p95 counts a source measurement once per contiguous constant-request segment. `trace.py`, `policies.py`, `README.md`, `test_one_report.py` — `test_excess_votes`, `test_split_excess_across_changed_request`.
 - I12 — fixed. Both test modules cover unequal denominators, paired percentiles, explicit matches and fallbacks, a dropped donor's refresh contribution, the oracle choice and both starts, and executed SQL fixture predicates. `run.py`, `test_one_report.py`, `test_properties.py` — `test_hand_paired_bootstrap_and_oracle`, `test_absent_metadata`, `test_as_of_issuance`, `test_sql_ticks_windows_and_coverage`.
+- M1 — fixed. Q-grid issues the upper quantile at an exact decimal midpoint and retains the continuous tracker state. `test_snap_midpoints` checks both adjacent floats at every midpoint and the reported probe.
+- M2 — verified. The recent-level fit evaluates the early median once per distinct recent calendar key. `test_recent_calendar_keys` checks the call count, residual median and all 12 schedules against a per-observation fit with heterogeneous replicas.
+- M3 — fixed for offline reproduction. The cell-a query pins the 31-day observation endpoint, final-event and censoring rules. It emits documented-end and max-event counts and their difference for each reported category. `test_van_loo_horizons` executes the rendered query on a local fixture. The published counts remain comparison targets. Cell a is the selected reproduction cell; the paper gives no dataset suffix.
