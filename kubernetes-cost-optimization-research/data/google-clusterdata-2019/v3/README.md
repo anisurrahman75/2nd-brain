@@ -8,6 +8,8 @@ The buckets can be downloaded without an account or Google Group membership. [`f
 ./fetch.sh instance_events "a b c d e f g h" 4   # table, cells, parallel downloads
 ```
 
+Rows kept: `collection_events` are complete, so collection-level counts such as the van Loo reproduction are unaffected. [`droplist.sh`](droplist.sh) lists collections whose final collection event is FAIL, FINISH, KILL or LOST less than 6 days after they appear. Eligibility needs an observed instance-hour in each of 7 lookback days, so these collections can never be a target, donor or prior. `fetch.sh` removes their `instance_events` and `instance_usage` rows. In cell a this keeps 22,645 of 5.2 million collections, and about 55% of instance-event rows in the earliest shards. Run `droplist.sh` after `collection_events` finishes and before downloading instance tables. The `kept_rows` column in `manifest.tsv` counts rows after this filter.
+
 Columns kept:
 
 - `collection_events`, `machine_events`, `machine_attributes`: every column.

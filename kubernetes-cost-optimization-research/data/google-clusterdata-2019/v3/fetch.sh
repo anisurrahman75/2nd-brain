@@ -44,8 +44,13 @@ one() {  # cell name md5 size
     rm -f "$raw"; sleep $((try * 10))
   done
   [[ -s $raw ]] || { echo "FAILED $cell $name" >&2; return 1; }
-  local rows
-  rows=$("$DUCKDB" -noheader -list -c "COPY (SELECT $COLS FROM read_parquet('$raw')) TO '$dest.part' (FORMAT parquet, COMPRESSION zstd);
+  local rows where=""
+  if [[ $TABLE == instance_* ]]; then
+    local drop="$OUT/$cell/short_collections.parquet"
+    [[ -s $drop ]] || { echo "missing $drop: run droplist.sh $cell first" >&2; return 1; }
+    where="WHERE collection_id NOT IN (SELECT collection_id FROM read_parquet('$drop'))"
+  fi
+  rows=$("$DUCKDB" -noheader -list -c "COPY (SELECT $COLS FROM read_parquet('$raw') $where) TO '$dest.part' (FORMAT parquet, COMPRESSION zstd);
                                      SELECT count(*) FROM read_parquet('$dest.part');")
   mv "$dest.part" "$dest"
   rm -f "$raw"
