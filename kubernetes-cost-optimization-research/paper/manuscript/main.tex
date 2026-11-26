@@ -1,7 +1,12 @@
-\documentclass[sigconf,anonymous,review,balance=false]{acmart}
+\documentclass[sigconf,anonymous,review]{acmart}
 \usepackage{array}
+\IfFileExists{libertine.sty}{}{\usepackage{lmodern}}
+\newcommand{\pending}{\textit{pending}}
 \setcopyright{none}
+\acmDOI{}
+\acmISBN{}
 \settopmatter{printacmref=false}
+\raggedbottom
 \acmConference[Middleware '27]{Middleware 2027, Experimentation and Deployment Track}{2027}{}
 \title{When Should a CPU Recommender Trust a Workload's Own History?}
 \author{Anonymous Author(s)}
@@ -20,6 +25,8 @@ changes. A matched Kubernetes replay will examine the consequences of enacting
 the requests. The trace audit, held-out evaluation and service measurements
 are pending.
 \end{abstract}
+\ccsdesc[500]{Computer systems organization~Cloud computing}
+\ccsdesc[300]{General and reference~Evaluation}
 \keywords{CPU requests, vertical autoscaling, trace replay, data pooling}
 \maketitle
 \input{introduction}
@@ -31,12 +38,12 @@ are pending.
 \input{threats-to-validity}
 \input{related-work}
 \input{conclusion}
+\input{artifact}
+\clearpage
 \bibliographystyle{ACM-Reference-Format}
 % Bibliography notes include literal source paths with underscores.
 \begingroup
 \catcode`\_=12
 \bibliography{references}
 \endgroup
-\appendix
-\input{artifact}
 \end{document}

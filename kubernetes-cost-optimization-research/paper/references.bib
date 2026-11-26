@@ -23,6 +23,9 @@
 }
 
 @inproceedings{cortez2017resourcecentral,
+  publisher = {ACM},
+  address = {New York, NY, USA},
+  pages = {153--167},
   title = {Resource Central: Understanding and Predicting Workloads for Improved Resource Management in Large Cloud Platforms},
   author = {Cortez, Eli and Bonde, Anand and Muzio, Alexandre and Russinovich, Mark and Fontoura, Marcus and Bianchini, Ricardo},
   booktitle = {Proceedings of the 26th Symposium on Operating Systems Principles (SOSP)},
@@ -31,6 +34,10 @@
 }
 
 @inproceedings{rzadca2020autopilot,
+  publisher = {ACM},
+  address = {New York, NY, USA},
+  pages = {1--16},
+  doi = {10.1145/3342195.3387524},
   title = {Autopilot: Workload Autoscaling at Google},
   author = {Rzadca, Krzysztof and Findeisen, Pawel and Swiderski, Jacek and others},
   booktitle = {Proceedings of the 15th European Conference on Computer Systems (EuroSys)},
@@ -98,7 +105,7 @@
   author = {{Kubernetes Autoscaler contributors}},
   howpublished = {\url{https://github.com/kubernetes/autoscaler/tree/d0b0456/vertical-pod-autoscaler}},
   year = {2026},
-  note = {Recommender defaults read from pkg/recommender/logic/recommender.go and pkg/recommender/model/aggregations_config.go}
+  note = {Recommender and aggregation defaults at revision d0b0456}
 }
 
 @article{gupta2022pooling,
@@ -113,6 +120,9 @@
 }
 
 @inproceedings{berral2021thetascan,
+  publisher = {IEEE},
+  address = {Piscataway, NJ, USA},
+  pages = {404--409},
   title = {Theta-Scan: Leveraging Behavior-Driven Forecasting for Vertical Auto-Scaling in Container Cloud},
   author = {Berral, Josep Lluis and Buchaca, David and Herron, Claudia and Wang, Chen and Youssef, Alaa},
   booktitle = {IEEE International Conference on Cloud Computing},
@@ -121,6 +131,9 @@
 }
 
 @inproceedings{delimitrou2014quasar,
+  publisher = {ACM},
+  address = {New York, NY, USA},
+  pages = {127--144},
   title = {Quasar: Resource-Efficient and QoS-Aware Cluster Management},
   author = {Delimitrou, Christina and Kozyrakis, Christos},
   booktitle = {Proceedings of ASPLOS},
@@ -140,6 +153,9 @@
 }
 
 @inproceedings{shi2022ros,
+  publisher = {ACM},
+  address = {New York, NY, USA},
+  pages = {94--109},
   title = {Characterizing and Orchestrating VM Reservation in Geo-distributed Clouds to Improve the Resource Efficiency},
   author = {Shi, Jiuchen and Fu, Kaihua and Chen, Quan and Yang, Changpeng and Huang, Pengfei and Zhou, Mosong and Zhao, Jieru and Chen, Chen and Guo, Minyi},
   booktitle = {ACM Symposium on Cloud Computing},
@@ -148,6 +164,9 @@
 }
 
 @inproceedings{pavlenko2024caasper,
+  publisher = {ACM},
+  address = {New York, NY, USA},
+  pages = {241--254},
   title = {Vertically Autoscaling Monolithic Applications with CaaSPER: Scalable Container-as-a-Service Performance Enhanced Resizing Algorithm for the Cloud},
   author = {Pavlenko, Anna and others},
   booktitle = {Companion of the International Conference on Management of Data},
@@ -156,6 +175,9 @@
 }
 
 @inproceedings{scheinert2023karasu,
+  publisher = {IEEE},
+  address = {Piscataway, NJ, USA},
+  pages = {403--412},
   title = {Karasu: A Collaborative Approach to Efficient Cluster Configuration for Big Data Analytics},
   author = {Scheinert, Dominik and Wiesner, Philipp and Wittkopp, Thorsten and Thamsen, Lauritz and Will, Jonathan and Kao, Odej},
   booktitle = {IEEE International Performance, Computing, and Communications Conference},
@@ -164,6 +186,8 @@
 }
 
 @inproceedings{xue2022autoscaling,
+  publisher = {ACM},
+  address = {New York, NY, USA},
   title = {A Meta Reinforcement Learning Approach for Predictive Autoscaling in the Cloud},
   author = {Xue, Siqiao and others},
   booktitle = {Proceedings of the 28th ACM SIGKDD Conference on Knowledge Discovery and Data Mining},
@@ -173,6 +197,9 @@
 }
 
 @inproceedings{vanloo2022characterization,
+  publisher = {SciTePress},
+  address = {Setubal, Portugal},
+  pages = {254--263},
   title = {Scalable Infrastructure for Workload Characterization of Cluster Traces},
   author = {van Loo, Thomas and Jindal, Anshul and Benedict, Shajulin and Chadha, Mohak and Gerndt, Michael},
   booktitle = {Proceedings of the International Conference on Cloud Computing and Services Science},
@@ -191,4 +218,21 @@
   publisher = {USENIX Association},
   isbn = {978-1-939133-35-9},
   url = {https://www.usenix.org/conference/atc23/presentation/qiu-haoran}
+}
+
+@misc{wilkes2020trace,
+  author = {John Wilkes},
+  title = {{Google} Cluster-Usage Traces v3},
+  year = {2020},
+  howpublished = {Google},
+  url = {https://github.com/google/cluster-data/blob/master/ClusterData2019.md},
+  note = {Dataset release and linked trace format manual}
+}
+
+@misc{k8sresources,
+  author = {{Kubernetes contributors}},
+  title = {Resource Management for Pods and Containers},
+  year = {2026},
+  howpublished = {Kubernetes documentation},
+  url = {https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/}
 }

@@ -11,7 +11,7 @@ make test-one-report
 make one-report-synthetic
 \end{verbatim}
 The fixture requires Python 3.9 or later and an IANA timezone database.
-The synthetic target regenerates an illustrative report, per-issue ledger
+The synthetic target regenerates an illustrative report, issue and close journals
 and summary in \path{results/synthetic} under the experiment. Its hashes
 identify generated inputs. Only a real-data release with audited extraction
 could populate the trace results. Build this manuscript from the same root
@@ -24,7 +24,7 @@ schema snapshot, input hashes, environment versions, source revision,
 cell assignments, seed and dated protocol manifest. The eligibility release
 will document access requirements, exclusions and joined exposure. Schedule
 and action ledgers should identify cutoff, candidate values, starting
-request, chosen rule, donor support, fallbacks and close-time scores. This
+request, chosen rule, donor support, fallbacks, matured scores, scores available at close and excluded duration. This
 allows a reproducer to recompute the primary table from paired ledgers.
 
 Before release, validate interval conservation over migration and partial

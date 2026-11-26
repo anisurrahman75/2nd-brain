@@ -7,7 +7,7 @@ initial request must be known and common across the running instances.
 At later issues each method inherits its own final request.
 
 A policy selects an upper usage quantile and the number of daily blocks.
-Its objective is expected normalized reservation plus a charge per actual
+Its objective is to minimize estimated normalized reservation plus a charge per actual
 request change, subject to an estimated shortfall frequency at most
 \(\epsilon=0.05\). A shortfall is an observed instance-hour in which usage
 exceeds the scheduled request at least once. This definition can flag a
@@ -19,4 +19,5 @@ the decision. Our primary comparison concerns \(k=1\). At \(k=0\) the
 personalized selector must reproduce the pooled policy, including its
 rounded requests. The broader claim that identity matters requires an
 additional comparison at the same cutoff, on the same targets, with
-feedback from the same calendar week.
+feedback from the same calendar week. The twelve counterfactual scores share
+one observed usage trajectory. They constitute one report for the update.

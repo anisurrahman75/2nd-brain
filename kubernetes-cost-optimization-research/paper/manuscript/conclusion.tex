@@ -1,11 +1,12 @@
 \section{Conclusion}
-The first closed weekly report gives an operator a choice between updating
-a fleet rule and retaining a separate history for this workload. A reduction
-in reservation against the fixed pool would support updating. Attributing
-that reduction to workload identity also requires beating both freshness
-controls within the shortfall and change margins. If many policies round
-to the same schedule, the pilot can explain why collecting a richer score
-record has little opportunity to change an action. If few jobs survive or
-harm intervals are wide, the study can identify the limit of what one test
-week resolves. The trace audit, confirmation and matched service replay
-remain necessary before making a deployment claim.
+One closed report gives the operator a first opportunity to change how a
+job's next week is sized. If E reduces reservation by at least 5\% against
+P, its interval excludes zero on the beneficial side and all three harm
+bounds pass, the trace supports updating for these five cells in this week.
+Only subsequent success against both the refreshed cell policy and the
+matched unrelated job would support attributing the gain to the job's own
+report. If rounding leaves the schedules unchanged, different policy
+choices have no effect on reservation. If the bounds are too wide, the
+value of retaining the report remains unresolved. Service performance
+requires the matched replay. A billing claim would additionally require
+evidence that the deployment changed billed capacity.

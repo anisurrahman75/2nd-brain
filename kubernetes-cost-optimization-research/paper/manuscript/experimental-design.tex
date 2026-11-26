@@ -1,6 +1,6 @@
 \section{Experimental Design}
 \subsection{Population, exposure and audit}
-We will extract job collections from the eight May 2019 Google Borg cells.
+We will extract job collections from the eight May 2019 Google Borg cells~\cite{wilkes2020trace}.
 Exclude alloc-set records to avoid double counting and retain jobs inside
 allocations with their membership flagged. Preserve the vertical-scaling
 mode known at issue, including unknown. Use cell, collection ID and
@@ -32,7 +32,7 @@ Coverage above 100\% or unexplained join expansion blocks the pilot.
 
 \subsection{Clock and freeze}
 Timestamp zero initializes pre-trace state. Day zero begins at
-600,000,000 microseconds, Wednesday 1 May 2019 at 00:00 PDT. Add elapsed
+600,000,000 microseconds, Wednesday 1 May 2019 at 00:00 PDT~\cite{wilkes2020trace}. Add elapsed
 time from that origin to determine common issue times. F0 computes hour
 and weekend in America/New\_York for a/c/d, America/Chicago for b/f,
 Europe/Helsinki for e, Asia/Singapore for g and Europe/Brussels for h.
@@ -44,14 +44,25 @@ Retain the production issue clock. Use the pilot to estimate detectable
 capacity reduction and precision on each harm, inspect feasibility crossings
 and determine whether rounding leaves meaningful choices. If precision or
 schedule diversity is inadequate, narrow the claim or revise the design
-here. Date and freeze the register, population rules, extraction, code and
+here. Record the reason for each pilot revision. Date and freeze the register, population rules, extraction, code and
 analysis before inspecting confirmatory policy outcomes. Prior to freeze
-release only eligibility and input diagnostics from the five test cells.
+use the input-only diagnostic path in a fresh directory. It counts jobs,
+exposure, exclusions, eligible donors and distinct candidate schedules
+from lookback inputs. Keep issued-policy scores, counterfactual rankings,
+switches and gate decisions sealed.
+
+Before scoring confirmation reconcile the complete b--h input against an
+independent manifest of source row counts for each cell and all three
+record types (collection events, instance events and usage). Include explicit
+zeros and count before deduplication or eligibility filters. Missing counts
+or a mismatch stop confirmation. Archive input hashes and eligible development
+counts separately for b and c. An empty development stratum requires a
+recorded protocol decision before proceeding.
 
 Fit the prior on b--c from reports issued on day 7 and closed on day 14.
 In d--h issue at day 14 with \(k=0\). Close that report before issuing at
 the same instant on day 21 with \(k=1\). Day 28 closes the sole primary
-week. An exploratory day-7 transfer analysis would use priors unavailable
+week. An exploratory day-7/14/21 transfer analysis at zero, one and two reports would use priors unavailable
 at that cutoff. It must identify temporal overlap and report separately,
 including any alternative prior strengths or tracker step sizes.
 
@@ -62,42 +73,56 @@ For method \(X\) and comparator \(Y\) define capacity reduction as
  D(X,Y)=1-\tfrac15\sum_{g\in\mathcal{G}}
                    R_{X,g}/R_{Y,g}.
 \]
-Here \(\mathcal{G}=\{\mathrm{d,e,f,g,h}\}\). Each cell has equal weight, while jobs within a cell contribute their
-reserved capacity. Report the equal-collection alternative, exposure shares,
+Here \(R_{X,g}\) is the total reservation of method \(X\) in cell \(g\), and \(\mathcal{G}=\{\mathrm{d,e,f,g,h}\}\). Each cell has equal weight, while jobs within a cell contribute their
+reserved capacity. For the equal-collection alternative, average individual
+reductions over jobs with positive comparator reservation and report their
+count. Also report exposure shares,
 cell effects and leave-one-cell-out range. Within each cell compute frequency
 from total affected and observed instance-hour counts, volume per observed
-instance-time, and mean changes per collection-week. Average each across
-cells equally. Publish raw integrated volume as well.
+instance-time, and mean changes per collection-week. Denote their equal-cell means for method \(X\) by \(F_X,W_X,M_X\), respectively. Publish raw integrated volume as well.
 
 Use 10,000 paired percentile bootstrap draws with seed 20261124, sampling
 collections within fixed cells and retaining their entire method vectors.
-Recompute ratios and contrasts in every draw. Primary success requires
-\(D(E,P)\geq0.05\) and a positive lower two-sided 95\% endpoint. Each
-one-sided upper 95\% bound must also meet its margin: frequency difference
-at most 0.01, standardized \(V_E-1.10V_P\) at most zero, and at most one
-extra change per collection-week. These are operator tradeoffs. Intervals
+Recompute ratios and contrasts in every draw. If a cell has no paired
+jobs or its comparator reservation is zero, the equal-cell ratio is undefined.
+An undefined observed ratio or even one undefined bootstrap ratio makes the
+capacity interval and joint gate inconclusive. Report affected draws by cell
+and retain defined harm estimates and bounds. Never discard undefined draws
+or reweight the remaining cells. Primary success requires
+\(D(E,P)\geq0.05\) and a positive lower two-sided 95\% endpoint. The 95th bootstrap percentiles of \(F_E-F_P\), \(W_E-1.10W_P\)
+and \(M_E-M_P\) must be at most 0.01, zero and one, respectively. These are operator tradeoffs. Intervals
 too wide to resolve them yield an inconclusive decision.
 
 Only after primary success test E against pooled-refresh, then matched-other.
 Each requires a positive lower two-sided 95\% capacity endpoint and the
-same three harm gates relative to that comparator. Stop confirmatory testing
+same three harm gates relative to that comparator. The 5\% point
+target applies only to E versus P. Stop confirmatory testing
 at the first failed gate. Examine shrinkage, block-count choice and grid
 rounding through the ablations. For descriptive Q-grid versus E equivalence,
 the entire two-sided 95\% interval for their difference in reductions
-relative to P must lie inside \(\pm2\) percentage points, with direct harm
+relative to P, \(100[D(\text{Q-grid},P)-D(E,P)]\), must lie within the
+closed interval \([-2,2]\) percentage points, with direct harm
 bounds passing in both directions. Report family-resampled uncertainty,
-alternative nearby donors and donor-supported subsets. Vary coverage,
+the second-nearest unrelated donor and donor-supported subsets. Vary coverage,
 include valid shorter windows at actual duration, and recompute frequency
 on fully observed hours. Assess concentration by omitting the largest 10\%
-by prior exposure. Risk-target and change-penalty sweeps are descriptive.
+by prior exposure. Risk-target and change-penalty sweeps, shortfall curves and scale
+sensitivities are descriptive. Any recovery fraction against O uses a common
+interval and cost, with numerator and denominator reported separately and
+unstable ratios suppressed. A traffic extension would require aligned
+observations and a traffic-to-CPU mapping fit before issue. Compare it
+against the same seasonal forecast and recent-level adjustment. Longer
+collector histories could support additional weekly or independently frozen
+calendar-month reports. Memory sizing remains exploratory.
 
 \subsection{Matched service replay}
-Replay identical offered arrivals for selected P, Q and E schedules on kind
-or k3s. Document the mapping from normalized requests to cores and round
+Replay identical offered arrivals for selected P, Q-grid and E schedules on kind. Freeze the selected collection-week, offered-load profile and cores per
+normalized unit before comparing outcomes. Multiply by that factor and round
 up to one millicore. Pin replicas, node capacity, background stress and
 limits within arm. Run a contended request-only arm without CPU limits and
 a separate limit-equals-request arm. Randomize run order and repeat each
 configuration three to five times. Log requested and effective resize times,
-failures, throughput, throttling, p99 latency and errors. Relate any time
-compression to measured resize delay so that a block boundary can be
-distinguished from the time at which the service actually changed.
+failures, throughput, throttling, p99 latency and errors. Use 15 wall seconds per trace hour (240-fold compression). A six-hour
+block lasts 90 seconds and a week lasts 42 minutes. Hold offered requests
+per wall second fixed across runs. Report requested-to-effective delay as a
+fraction of the changed block and retain unresolved resizes.

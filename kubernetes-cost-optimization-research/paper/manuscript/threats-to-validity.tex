@@ -7,12 +7,14 @@ excludes jobs whose running replicas have different requests. We will
 report the jobs and CPU exposure lost at each step. Five-minute means
 smooth short bursts, and gaps around eviction or migration can hide a
 shortfall entirely. We will reconcile running and observed duration and
-repeat the frequency analysis on fully observed hours. A common request
+repeat the frequency analysis on fully observed hours. The close-time sensitivity measures the effect
+of observations arriving across the weekly boundary. Both scoring clocks
+remain subject to gaps that never mature into valid measurements. A common request
 can cover the median replica while a busy replica repeatedly exceeds it,
 so the analysis scores excess on each observed instance.
 
 \paragraph{What does a shortfall measure?}
-Borg requests generally acted as runtime limits, with occasional bursting.
+Borg requests generally acted as runtime limits, with occasional bursting~\cite{wilkes2020trace}.
 For a candidate below the historical limit, usage measured above the
 candidate is a lower bound on excess demand. For a candidate above the
 limit, a job that used all its allocation may have had more work queued.

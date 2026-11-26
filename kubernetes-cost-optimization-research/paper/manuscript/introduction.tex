@@ -11,20 +11,20 @@ reduce its next week's reserved CPU within prespecified limits on shortfall
 frequency, shortfall volume and request changes, even against equally recent
 feedback from other workloads?}
 
-Every selector sees the target's latest week of CPU measurements and uses
+Every primary selector sees the target's latest week of CPU measurements and uses
 the same forecaster. What varies is whose record of past sizing decisions
 determines the rule applied to that forecast. Autopilot already scores
 alternative resource limits from job history~\cite{rzadca2020autopilot}.
 We study the value of retaining a job's own decision record at the first
 review where the operator could use it.
 
-The study makes three contributions to evaluating that decision:
+We contribute a decision rule and two experiments.
 \begin{itemize}
 \item A weekly decision rule archives twelve candidate schedules before
 their outcomes are known. At review it combines each candidate's observed
 cost and shortfall frequency with fleet estimates to select the next
 schedule.
-\item A paired trace protocol starts all jobs under the same fleet-selected
+\item A paired trace protocol starts each job under the same fleet-selected
 rule. It compares the own-report update first with that fixed rule, then
 with a same-week cell average and a matched unrelated job's report. A
 personalization claim requires a capacity benefit and acceptable harms at

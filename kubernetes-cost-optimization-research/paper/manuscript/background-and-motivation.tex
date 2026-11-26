@@ -1,7 +1,7 @@
 \section{Background and Motivation}
 A CPU request enters a Kubernetes scheduler's accounting when it decides
 whether a pod fits on a node. It also influences the CPU share available
-under contention. A CPU limit sets a separate execution constraint. In a
+under contention. A CPU limit sets a separate execution constraint~\cite{k8sresources}. In a
 request-billed service a larger request can increase the charge for each
 hour a replica runs. Under node billing the same reduction can make room for
 another pod on an existing machine. A bill changes only when the operator
