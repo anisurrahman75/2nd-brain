@@ -2,6 +2,8 @@
 
 Start with the [paper algorithm plan](design/paper-algorithm-plan.md) (the agreed method), the [paper objective](../paper/draft.md), the [forecaster and data alignment](design/weekly-prediction-algorithm.md), and the [next executable task](../memory/status.md). The [roadmap](roadmap.md) puts that task in context.
 
+The [publication plan](publication-plan.md) lists target venues, deadlines and the recommended submission path.
+
 The [forecast design review](design/forecast-review.md) records proposed controls for the traffic and cadence comparisons.
 
 ## Publication research reports
@@ -11,6 +13,7 @@ The [single-paper decision](../memory/decisions.md#single-paper-2026-11-24) draw
 - [Kubernetes rightsizing paper novelty](reports/Kubernetes%20rightsizing%20paper%20novelty.md): prior work, datasets, venues and the cross-zone alternative.
 - [Publishable joint request planner design](reports/Publishable%20joint%20request%20planner%20design.md): the parked planner blueprint and its unverified derivations.
 - [Alternative publishable paper angles](reports/Alternative%20publishable%20paper%20angles.md): measurement, replication, LLM-agent benchmark, dataset and survey options.
+- [Google cluster data group findings](reports/Google%20cluster%20data%20group%20findings.md): ClusterData2019 access routes, errata, field semantics, pitfalls and extraction actions.
 
 ## Literature and related software
 
