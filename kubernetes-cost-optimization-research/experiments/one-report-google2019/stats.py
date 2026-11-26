@@ -39,13 +39,14 @@ def interval(values):
     return [quantile(values,.025),quantile(values,.975)]
 
 
-def compare(data, baseline, draws, method="E", denominator=None, family=False, fixed_cells=()):
+def compare(data, baseline, draws, method="E", denominator=None, family=False, fixed_cells=(), close_time=False):
     groups = defaultdict(list)
     clusters = defaultdict(lambda:defaultdict(list))
     for c,i,r in data:
-        row=paired_vector(r.result[method],r.result[baseline])
+        scores = r.close_scores if close_time else r.result
+        row=paired_vector(scores[method],scores[baseline])
         if denominator:
-            row += (r.result[denominator].r,)
+            row += (scores[denominator].r,)
         groups[c].append(row)
         clusters[c][r.metrics["family"] if family else i].append(row)
     for cell in sorted(fixed_cells):
@@ -95,6 +96,11 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
     title="SYNTHETIC — not evidence" if synth else f"Observed {phase} cohort"
     common = dict(label=title,seed=SEED,input_sha256=fingerprint,bootstrap_draws=draws,phase=phase)
     results={m:compare(data,m,draws) for m in ("P","refresh","matched")}
+    close_data = [(c,i,r) for c,i,r in data if r.close_scores]
+    excluded = sum(r.excluded_us for c,i,r in data)
+    common["primary_accounting"] = "matured"
+    common["close_time_only"] = dict(excluded_us=excluded, jobs=len(close_data),
+        comparisons={m:compare(close_data,m,draws,fixed_cells=cells,close_time=True) for m in results})
     secondary={}
     for a,b in [("E","last-winner"),("Q-grid","E-fixedK"),("E-fixedK","E"),
                 ("Q-cont","Q-grid"),("E","related"),("E","peer3"),("E","matched-next")]:
@@ -151,7 +157,8 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
     sections=[
       ("Methods scored (k=1)", ", ".join(section_methods)),
       ("Eligibility",f"week-2/3 dispositions {dict(Counter((t,status) for c,i,t,status,_,_ in cover))}; {len(data)} paired at day 28"),
-      ("Exposure",f"{observed:.3f} instance-hours, {used:.5f} normalized CPU-hours; {sum(r.actual.running for r in losses)-observed:.3f} h running without accepted samples"),
+      ("Matured exposure",f"{observed:.3f} instance-hours, {used:.5f} normalized CPU-hours; {sum(r.actual.running for r in losses)-observed:.3f} h running without accepted samples"),
+      ("Close-time sensitivity (k=1)",f"{len(close_data)} jobs; {excluded} µs excluded; E/P reduction {percent(common['close_time_only']['comparisons']['P']['point'][0])}"),
       ("Input audit", "Counts and microseconds by cell, week and collection in diagnostics.json"
        if input_audit is not None else "Input population audit unavailable for this in-memory report"),
       ("Selection",f"distinct schedules per job {[(i,r.metrics['distinct']) for c,i,r in data]}; crossings {key('crossings')}; cost rank reversals {key('rank_reversals')}; E fallback {key('E_fallback')}/{len(data)}"),
@@ -163,7 +170,8 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
     rows=[]
     for c,i,r in data:
         for m,s in r.result.items():
-            rows.append(dict(cell=c,id=i,model=m,score=asdict(s)))
+            rows.append(dict(cell=c,id=i,model=m,score=asdict(s),
+                             close_time_score=asdict(r.close_scores[m]) if m in r.close_scores else None))
     (out/"report.md").write_text("# "+title+"\n\n| Pilot output | Value |\n|---|---|\n"+
         "".join(f"| {a} | {b} |\n" for a,b in sections))
     writejson(out/"summary.json",dict(**common,pooled=p,comparisons=results,metrics=rows,
@@ -185,6 +193,8 @@ def ledger_entry(cell, ident, rec, synth, phase):
     return dict(issue=rec.metrics["issue"], label="SYNTHETIC — not evidence" if synth else f"Observed {phase} cohort",
                 cell=cell, id=ident, disposition="closed" if rec.result else "attrition",
                 oracle=asdict(rec.result["O"]) if "O" in rec.result else None, policy=rec.policy, issued_scores={m:asdict(rec.result[m]) for m in rec.sched if m in rec.result},
+                close_time_scores={m:asdict(s) for m,s in rec.close_scores.items() if m!="O"},
+                excluded_at_close_us=rec.excluded_us,
                 scores={str(k):[float(v[0]),v[1]] for k,v in rec.vector.items()},
                 audit=rec.metrics, grid={str(p):transitions(rec.forecast.schedule(p)) for p in GRID},
                 issued={m:transitions(v) for m,v in rec.sched.items()})

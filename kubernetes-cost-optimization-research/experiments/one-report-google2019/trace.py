@@ -1,6 +1,6 @@
 """Read the extractor's tagged NDJSON records, reconstruct time and exposure."""
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 import json
 import math
@@ -179,6 +179,63 @@ class Week:
         return quantile(self.peaks.values(), .95) if self.peaks else 0
 
 
+def accepted_readings(job, inst, episodes, lo, hi, shorter, audit):
+    raw = job.readings(inst, lo-WINDOW, hi)
+    unique = set()
+    for row in raw:
+        s,e = row[:2]
+        copies = job.multiplicities.get((inst,row),1)
+        if e > lo or e == lo == ORIGIN:
+            duration = max(0,e-s)
+            audit["input_rows"] += copies
+            audit["input_us"] += duration*copies
+            audit["duplicate_rows"] += copies-1
+            audit["duplicate_us"] += duration*(copies-1)
+            if e<=s:
+                audit["nonpositive_rows"] += 1
+        if e>s:
+            unique.add(row)
+    rows = sorted(unique,
+                  key=lambda r:(r[0],r[1]))
+    previous_end = episode_index = 0
+    for i,(s,e,m,cpu,_) in enumerate(rows):
+        overlap = s < previous_end or (i+1<len(rows) and rows[i+1][0]<e)
+        previous_end = max(previous_end,e)
+        while episode_index < len(episodes) and episodes[episode_index][1]<=s:
+            episode_index += 1
+        if e <= lo:
+            continue
+        reason = None
+        if overlap:
+            reason = "overlap"
+        elif e-s != WINDOW and not (shorter and e-s < WINDOW):
+            reason = "wrong_duration"
+        elif cpu is None or not math.isfinite(cpu) or cpu<0:
+            reason = "invalid_cpu"
+        if reason:
+            audit[reason+"_rows"] += 1
+            audit[reason+"_us"] += e-s
+            audit["invalid_or_overlapping_windows"] += 1
+            continue
+        if episode_index == len(episodes):
+            audit["outside_episode"] += 1
+            audit["outside_episode_us"] += e-s
+            continue
+        a,b,machine = episodes[episode_index]
+        if m != machine and a<=s and b>=e:
+            audit["wrong_machine_rows"] += 1
+            audit["wrong_machine_us"] += e-s
+            continue
+        if s<a or e>b:
+            audit["outside_episode"] += 1
+            audit["outside_episode_us"] += e-s
+            continue
+        audit["accepted_rows"] += 1
+        audit["measured_zero_rows"] += cpu==0
+        audit["late_us"] += max(0,lo-s)
+        yield s,e,cpu
+
+
 def week(job, index, shorter=False):
     lo, hi = time_at(index), time_at(index+1)
     pieces, peaks, audit = [], {}, Counter()
@@ -194,59 +251,7 @@ def week(job, index, shorter=False):
         episodes, _, _ = states(events, hi, audit, lo)
         episodes = [(s,e,m) for s,e,m in episodes if e>lo]
         running_us += sum(e-max(lo,s) for s,e,_ in episodes)
-        raw = job.readings(inst, lo-WINDOW, hi)
-        unique = set()
-        for row in raw:
-            s,e = row[:2]
-            copies = job.multiplicities.get((inst,row),1)
-            if e > lo or e == lo == ORIGIN:
-                duration = max(0,e-s)
-                audit["input_rows"] += copies
-                audit["input_us"] += duration*copies
-                audit["duplicate_rows"] += copies-1
-                audit["duplicate_us"] += duration*(copies-1)
-                if e<=s:
-                    audit["nonpositive_rows"] += 1
-            if e>s:
-                unique.add(row)
-        rows = sorted(unique,
-                      key=lambda r:(r[0],r[1]))
-        previous_end = episode_index = 0
-        for i,(s,e,m,cpu,_) in enumerate(rows):
-            overlap = s < previous_end or (i+1<len(rows) and rows[i+1][0]<e)
-            previous_end = max(previous_end,e)
-            while episode_index < len(episodes) and episodes[episode_index][1]<=s:
-                episode_index += 1
-            if e <= lo:
-                continue
-            reason = None
-            if overlap:
-                reason = "overlap"
-            elif e-s != WINDOW and not (shorter and e-s < WINDOW):
-                reason = "wrong_duration"
-            elif cpu is None or not math.isfinite(cpu) or cpu<0:
-                reason = "invalid_cpu"
-            if reason:
-                audit[reason+"_rows"] += 1
-                audit[reason+"_us"] += e-s
-                audit["invalid_or_overlapping_windows"] += 1
-                continue
-            if episode_index == len(episodes):
-                audit["outside_episode"] += 1
-                audit["outside_episode_us"] += e-s
-                continue
-            a,b,machine = episodes[episode_index]
-            if m != machine and a<=s and b>=e:
-                audit["wrong_machine_rows"] += 1
-                audit["wrong_machine_us"] += e-s
-                continue
-            if s<a or e>b:
-                audit["outside_episode"] += 1
-                audit["outside_episode_us"] += e-s
-                continue
-            audit["accepted_rows"] += 1
-            audit["measured_zero_rows"] += cpu==0
-            audit["late_us"] += max(0,lo-s)
+        for s,e,cpu in accepted_readings(job, inst, episodes, lo, hi, shorter, audit):
             measurement = (inst,s,e)
             s = max(lo,s)
             samples.append((e-lo, float(cpu), (e-s)/WINDOW))
@@ -262,6 +267,36 @@ def week(job, index, shorter=False):
         raise ValueError("Exposure exceeds running time")
     audit["accepted_us"] = observed_us
     return Week(lo,pieces,peaks,running_us/HOUR,observed_us/HOUR,audit,samples,measurements,running_us,observed_us)
+
+
+def matured_outcome(job, closed, shorter=False):
+    """Append only the validated pre-cutoff pieces. Never mutate the close-time view."""
+    cutoff = closed.start + WEEK
+    late = []
+    for inst in sorted(job.instances()):
+        if not any(s < cutoff for s,e,*_ in job.readings(inst, cutoff, cutoff+WINDOW)):
+            continue
+        audit = Counter()
+        episodes, _, _ = states(job.events.get(inst, ()), cutoff+WINDOW, audit)
+        # Use the same overlap population as the arrival week's validator.
+        for s,e,cpu in accepted_readings(job, inst, episodes, cutoff, cutoff+WEEK, shorter, audit):
+            if s < cutoff:
+                late.append((inst,s,e,cpu))
+    if not late:
+        return closed
+    pieces = closed.pieces.copy()
+    peaks = closed.peaks.copy()
+    measurements = closed.measurements.copy()
+    observed = closed.observed_us
+    for inst,s,e,cpu in late:
+        duration = cutoff-s
+        hour = (s-closed.start)//HOUR
+        pieces.append((hour,inst,cpu,duration/HOUR))
+        measurements.append((inst,s,e))
+        peaks[hour,inst] = max(cpu,peaks.get((hour,inst),0))
+        observed += duration
+    return replace(closed, pieces=pieces, measurements=measurements, peaks=peaks,
+                   observed_us=observed, exposure=observed/HOUR)
 
 
 def frequency_hours(week):

@@ -17,7 +17,7 @@ from types import MappingProxyType
 
 from policies import (GRID, EPS, ZONES, Forecast, average, choose, external, score, shrink,
                       snap, track)
-from trace import frequency_hours, identities, initial, load_rows, time_at, week
+from trace import frequency_hours, identities, initial, load_rows, time_at, week, matured_outcome
 
 METHODS = ("P","E","E-fixedK","last-winner","refresh","matched","related","peer3",
            "matched-next","Q-grid","Q-cont","p95","p99","last-hour","Autopilot-style","VPA-style")
@@ -34,6 +34,9 @@ class Closed:
     forecast: Forecast
     actual: object
     metrics: dict
+    close_scores: dict = field(default_factory=dict)
+    outcome_vector: dict = field(default_factory=dict)
+    excluded_us: int = 0
     ends: dict = field(default_factory=dict)
     grid_ends: dict = field(default_factory=dict)
     differs: dict = field(default_factory=dict)
@@ -43,6 +46,19 @@ class Closed:
 def audit_grid(fc, initial_request, truth):
     return {p:score(fc.schedule(p),initial_request,truth,fc.scale)
             for p in GRID}
+
+
+def issued_scores(truth, fc, schedules, starts):
+    if not truth.covered or not truth.peaks:
+        return {}, {}
+    cache = {}
+    def evaluate(schedule, start):
+        key = schedule, start
+        if key not in cache:
+            cache[key] = score(schedule, start, truth, fc.scale)
+        return cache[key]
+    return ({p:evaluate(fc.schedule(p), starts["E"]).pair for p in GRID},
+            {m:evaluate(schedules[m], starts[m]) for m in METHODS})
 
 
 def three_peers(candidates, families):
@@ -94,29 +110,30 @@ def decide(i, prev, prior, p, pool, ids, spread, priors):
             info["rank_reversals"] = sum((prior[a][1]-prior[b][1])*(scorevec[a][1]-scorevec[b][1])<0
                                           for idx,a in enumerate(GRID) for b in GRID[:idx])
     for m in ("Q-grid","Q-cont"):
-        q = track(priors[m],rec.result[m].pair[0])
+        q = track(priors[m],rec.close_scores[m].pair[0])
         priors[m] = q
         policy[m] = (snap(q) if m=="Q-grid" else q,p[1])
     return policy,info
 
 
-def score_hindsight(rec, prevrec):
+def score_hindsight(rec, prevrec, closed):
     """The readout has access to outcomes. It owns no request history."""
-    fc, f = rec.forecast, rec.actual
-    # Each fixed candidate reaches t=3 on its own previous value.
-    costs = {}
-    candidate = {}
-    for a in GRID:
-        old = prevrec.vector[a]
-        start = prevrec.grid_ends[a]
-        new = score(fc.schedule(a),start,f,fc.scale)
-        candidate[a] = new
-        costs[a] = tuple((v+w)/2 for v,w in zip(old,new.pair))
-    best,_ = choose(costs)
-    rec.result["O"] = candidate[best]
-    rec.policy["O"] = best
-    rec.metrics["O_start"] = prevrec.grid_ends[best]
-    rec.metrics["O_path_starts"] = [prevrec.start, prevrec.grid_ends[best]]
+    for truth, old_vector, results in (
+            (rec.actual, prevrec.outcome_vector, rec.result),
+            (closed, prevrec.vector, rec.close_scores)):
+        if not results:
+            continue
+        # Reservation and shortfall do not depend on the start, but changes do.
+        candidates = {p:score(rec.forecast.schedule(p),prevrec.grid_ends[p],truth,rec.forecast.scale)
+                      for p in GRID}
+        costs = {p:tuple((a+b)/2 for a,b in zip(old_vector[p],s.pair))
+                 for p,s in candidates.items()}
+        best,_ = choose(costs)
+        results["O"] = candidates[best]
+        if results is rec.result:
+            rec.policy["O"] = best
+            rec.metrics["O_start"] = prevrec.grid_ends[best]
+            rec.metrics["O_path_starts"] = [prevrec.start, prevrec.grid_ends[best]]
 
 
 def replay(jobs, pilot=True, archive=None, issue_archive=None, manifest=None,
@@ -197,23 +214,22 @@ def replay(jobs, pilot=True, archive=None, issue_archive=None, manifest=None,
                         grid_start=starts["E"],policy={m:p for m,p in selected.items() if m not in fc.external},
                         grid={str(p):transitions(fc.schedule(p)) for p in GRID},
                         issued={m:transitions(v) for m,v in schedules.items()}))
-                f = outcome(job,t)
-                evaluable = f.covered and bool(f.peaks)
+                closed = history(job,t)
+                f = matured_outcome(job,closed,shorter)
+                if full_hours:
+                    closed.peaks = frequency_hours(closed)
+                    if f is not closed:
+                        f.peaks = frequency_hours(f)
+                vector, close_scores = issued_scores(closed,fc,schedules,starts)
+                if f is closed:
+                    primary, result = vector, close_scores.copy()
+                else:
+                    primary, result = issued_scores(f,fc,schedules,starts)
+                evaluable = bool(result)
                 coverage.append((cell,i,t,"closed" if evaluable else "attrition",f.running,f.exposure))
-
-                vector, result = {}, {}
-                if evaluable:
-                    # Identical schedules with the same initial request have identical scores.
-                    cache = {}
-                    def evaluate(schedule, start):
-                        key = schedule, start
-                        if key not in cache:
-                            cache[key] = score(schedule, start, f, fc.scale)
-                        return cache[key]
-                    vector = {p:evaluate(fc.schedule(p), starts["E"]).pair for p in GRID}
-                    result = {m:evaluate(schedules[m], starts[m]) for m in METHODS}
                 rec = Closed(s,(log(h.scale),log(h.exposure)),selected,
-                    MappingProxyType(schedules),result,vector,fc,f,meta)
+                    MappingProxyType(schedules),result,vector,fc,f,meta,close_scores=close_scores,
+                    outcome_vector=primary,excluded_us=f.observed_us-closed.observed_us)
                 rec.metrics.update(vertical_scaling=issue["vertical_scaling"],starts=starts,issue=time_at(t),
                     distinct=len({fc.schedule(a) for a in GRID}), prior_exposure=h.exposure)
                 # A job can use an alloc without sharing its logical job identity.
@@ -222,7 +238,7 @@ def replay(jobs, pilot=True, archive=None, issue_archive=None, manifest=None,
                 for name in fc.external:
                     rec.policy.pop(name)  # A flat or historical rule is independent of P.
                 if t==3 and evaluable:
-                    score_hindsight(rec, prev[i])
+                    score_hindsight(rec, prev[i], closed)
                 if archive:
                     archive(t, cell, i, rec)
                 if not evaluable:
@@ -238,7 +254,8 @@ def replay(jobs, pilot=True, archive=None, issue_archive=None, manifest=None,
                     f.measurements.clear()
                     f.peaks.clear()
                     rec.sched = {}
-                today[i] = rec
+                if vector:
+                    today[i] = rec
                 rr.append((t,cell,i,rec))
             prev = today
         records.extend(rr)
@@ -322,8 +339,10 @@ def main():
             def archive(t, cell, ident, rec):
                 entry = ledger_entry(cell, ident, rec, synthetic, a.phase)
                 key = dict(cell=cell,id=ident,issue=entry["issue"],label=label)
-                print(json.dumps(dict(**key,action="close",disposition=entry["disposition"],
-                    issued_scores=entry["issued_scores"],scores=entry["scores"])),file=closes,flush=True)
+                print(json.dumps(dict(**key,action="close",disposition="closed" if rec.vector else "attrition",
+                    issued_scores=entry["close_time_scores"],scores=entry["scores"])),file=closes,flush=True)
+                print(json.dumps(dict(**key,action="matured",issued_scores=entry["issued_scores"],
+                    excluded_at_close_us=rec.excluded_us)),file=closes,flush=True)
                 if entry["oracle"] is not None:
                     print(json.dumps(dict(**key,action="retrospective",score=entry["oracle"],
                         policy=rec.policy["O"],starts=rec.metrics["O_path_starts"])),file=closes,flush=True)

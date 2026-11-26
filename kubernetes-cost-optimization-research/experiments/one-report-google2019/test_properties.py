@@ -72,8 +72,36 @@ class Properties(unittest.TestCase):
                 self.assertEqual(changed[t,33]["disposition"], "attrition")
                 self.assertEqual(changed[t,33]["scores"], {})
 
+    def test_matured_window_does_not_change_issues(self):
+        cutoff = time_at(3)
+        rows = fixture(12)
+        for t,kind in [(cutoff-WINDOW//2,3),(cutoff+WINDOW//2,4)]:
+            rows.append(row(35,"instance",time=t,type=kind,machine_id=4,instance_index=99))
+        def replay_with(cpu):
+            window = row(35,"usage",start_time=cutoff-WINDOW//2,end_time=cutoff+WINDOW//2,
+                         machine_id=4,instance_index=99,cpu=cpu)
+            issues = []
+            _,records,_ = replay(load_rows(rows+[window]),issue_archive=issues.append)
+            return issues,{(t,i):r for t,_,i,r in records}
+        issues,low = replay_with(0)
+        changed,high = replay_with(10)
+        self.assertEqual(issues,changed)
+        self.assertEqual(low[3,35].policy["E"],high[3,35].policy["E"])
+        before,after = low[2,35],high[2,35]
+        self.assertEqual(before.vector,after.vector)
+        self.assertEqual(before.close_scores,after.close_scores)
+        self.assertEqual(after.result["E"].hits,before.result["E"].hits+1)
+        entry = ledger_entry("a",35,after,True,"pilot")
+        self.assertEqual(entry["excluded_at_close_us"],WINDOW//2)
+        self.assertAlmostEqual(entry["issued_scores"]["E"]["time"]-
+                               entry["close_time_scores"]["E"]["time"],1/24)
+
     def test_unordered_shards_and_reproducible_files(self):
         records = fixture(23)
+        start = time_at(4)-WINDOW//2
+        records.extend([row(35,"instance",time=start,type=3,instance_index=99,machine_id=1),
+                        row(35,"usage",start_time=start,end_time=start+WINDOW,
+                            instance_index=99,machine_id=1,cpu=2)])
         # Match the exporter's TO_JSON_STRING and BigQuery stringified int64 IDs.
         for r in records:
             r.update(payload=json.dumps(r["payload"]), collection_id=str(r["collection_id"]))
@@ -91,6 +119,13 @@ class Properties(unittest.TestCase):
                                check=True, env=dict(os.environ, PYTHONHASHSEED=str(seed)))
                 outputs.append({f.name:f.read_bytes() for f in out.iterdir()})
             self.assertEqual(*outputs)
+            summary = json.loads(outputs[0]["summary.json"])
+            sensitivity = summary["close_time_only"]
+            self.assertEqual(sensitivity["excluded_us"], WINDOW//2)
+            primary = summary["comparisons"]["P"]["totals"]["a"]
+            close = sensitivity["comparisons"]["P"]["totals"]["a"]
+            self.assertAlmostEqual(primary["instance_time"]-close["instance_time"],1/24)
+            self.assertEqual(primary["instance_hours"]-close["instance_hours"],1)
             entries = [json.loads(line) for line in outputs[0]["ledger.ndjson"].splitlines()]
             self.assertEqual(len(entries), 4)
             self.assertEqual({(e["issue"],e["id"]) for e in entries},

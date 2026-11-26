@@ -2,7 +2,7 @@
 from collections import Counter
 
 from policies import Forecast, GRID, ZONES
-from trace import ORIGIN, frequency_hours, identities, initial, time_at, week
+from trace import ORIGIN, frequency_hours, identities, initial, matured_outcome, time_at, week
 
 
 def scaling(job, cutoff):
@@ -36,7 +36,10 @@ def inspect_job(job, development, zone, shorter, full_hours):
     for t in range(4):
         w = week(job, t, shorter=shorter)
         hours = len(frequency_hours(w)) if full_hours else len(w.peaks)
-        evaluable = w.covered and hours > 0
+        feedback_eligible = w.covered and hours > 0
+        primary = matured_outcome(job,w,shorter) if t >= 2 and not development else w
+        primary_hours = len(frequency_hours(primary)) if full_hours else len(primary.peaks)
+        evaluable = primary.covered and primary_hours > 0
         disposition = "lookback"
         if t in issues:
             eligible = issues[t]["eligible"]
@@ -44,12 +47,14 @@ def inspect_job(job, development, zone, shorter, full_hours):
             if t == 1:
                 dev_closed = eligible and evaluable
             elif t == 2:
-                closed = eligible and evaluable
+                closed = eligible and feedback_eligible
             else:
                 paired = eligible and evaluable
         weeks.append(dict(running_us=w.running_us, observed_us=w.observed_us,
                           instance_hours=len(w.peaks), frequency_hours=hours,
-                          cpu_hours=sum(float(x)*d for _, _, x, d in w.pieces),
+                          outcome_observed_us=primary.observed_us,
+                          excluded_at_close_us=primary.observed_us-w.observed_us,
+                          cpu_hours=sum(float(x)*d for _, _, x, d in primary.pieces),
                           disposition=disposition, audit=dict(w.audit)))
         issue = t+1
         if issue not in ((1,) if development else (2, 3)):

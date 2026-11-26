@@ -5,7 +5,7 @@ from functools import lru_cache
 from statistics import mean
 import unittest
 
-from trace import HOUR, ORIGIN, WINDOW, Job, Week, identities, initial, load_rows, states, time_at, week
+from trace import HOUR, ORIGIN, WINDOW, Job, Week, identities, initial, load_rows, matured_outcome, states, time_at, week
 from policies import EPS, Forecast, GRID, ZONES, choose, local, score, shrink, snap, track
 from render_sql import render
 from run import replay
@@ -260,9 +260,19 @@ class Review(unittest.TestCase):
         job.events[0].add((0,3,1,0,1))
         t=time_at(1)
         job.windows[0].add((t-WINDOW//2,t+WINDOW//2,1,.2,1))
-        self.assertEqual(week(job,0).exposure,0)
-        w=week(job,1)
-        self.assertEqual(w.audit['late_us']+round(w.exposure*HOUR), WINDOW)
+        closed = week(job,0)
+        first = matured_outcome(job,closed)
+        second = week(job,1)
+        self.assertEqual(closed.observed_us,0)
+        self.assertEqual((first.observed_us,second.observed_us),(WINDOW//2,WINDOW//2))
+        for w,request,hour in [(first,.1,167),(second,.3,0)]:
+            self.assertEqual(w.peaks,{(hour,0):.2})
+            value = score((request,)*168,request,w,1)
+            self.assertAlmostEqual(value.r, request/24)
+            self.assertAlmostEqual(value.v,max(0,.2-request)/24)
+            self.assertAlmostEqual(value.excess95,max(0,.2-request))
+            self.assertEqual(value.hits,int(.2>request))
+        self.assertEqual(second.audit['late_us'],WINDOW//2)
 
     def test_ambiguous_bridge(self):
         jobs={('a',1):Job(meta=[(0,'u',None,3),(1,None,'n',4)]),

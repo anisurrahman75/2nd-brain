@@ -21,3 +21,7 @@ Publish one paper. The method, data splits, metrics and decision thresholds are 
 **Ruled out as claims.** Accuracy-vs-cost feedback, because it is equivalent to pinball loss. A regret bound. CPU-per-request drift, because Humas is prior art.
 
 **Out of scope.** Joint request planning, routing measurement, the LLM-agent benchmark, the dataset and a survey. Evidence: [novelty report](../research/reports/Kubernetes%20rightsizing%20paper%20novelty.md), [planner design](../research/reports/Publishable%20joint%20request%20planner%20design.md), [alternative angles](../research/reports/Alternative%20publishable%20paper%20angles.md).
+
+## Weekly outcome accounting (2026-11-26)
+
+Use matured outcomes for the primary replay. A valid 300-second measurement crossing a weekly cutoff contributes its duration on each side to that week's issued schedule. Report close-time-only scores and the excluded duration alongside the primary. All decision inputs and feedback remain frozen at cutoff. See [closed-report scoring](../research/design/paper-algorithm-plan.md#5-closed-report-scoring).

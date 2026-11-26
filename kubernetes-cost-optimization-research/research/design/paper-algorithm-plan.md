@@ -61,6 +61,8 @@ For observed interval pieces i, let uᵢ be the measured CPU, rᵢ the issued pe
 | Volume V | Σ max(0,uᵢ − rᵢ) Δtᵢ. Also report conditional p95 excess on intervals with excess. |
 | Cost c | R/s + γ × changes. Scale s = unweighted empirical p95 of lookback x × total observed instance-time in the scored week. A zero scale makes the score ineligible. Requests and schedules are frozen before this outcome-dependent exposure is known. |
 
+**Weekly cutoff.** Primary outcomes mature when valid measurements arrive. Split a window crossing the cutoff between the two weeks and score all 300 seconds against each week's issued request for R, f, V, exposure and conditional excess. Report close-time-only scores alongside the primary, with the duration excluded at close. Freeze forecasts, development priors, feedback vectors, shrinkage updates and schedules using only measurements available at their cutoff.
+
 **Worked exposure example.** In one hour, collection A has two instances observed throughout, each using 0.4 with a 0.5 request. B has one instance observed for only six five-minute intervals, each using 0.6 with a 0.5 request. A contributes R=1.00, f=0, V=0. B contributes R=0.25, f=1, V=0.05. The two-collection mean f is 50%; pooling the three observed instance-hours would give 33⅓%. Total reservation is 1.25 unit-hours. The example illustrates one hour; eligibility is evaluated over a week.
 
 For fixed p>1, r+p(y−r)₊ equals y plus p times pinball loss at quantile 1−1/p. That identity motivates separating reservation, frequency, integrated severity and changes. It supplies no guarantee for E.
