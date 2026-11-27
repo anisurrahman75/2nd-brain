@@ -1,0 +1,6 @@
+cell=d
+zone=America/New_York
+local_origin=2019-05-01 03:00:00
+duckdb=v1.2.2
+source_sha256=aeaca5efadf4ad5f76289ccf0a642c372cf94ae3b343d4bea28fe117eae8db16
+sorted_source_manifest_rows_sha256=e5baccb9f18521d2febd401e50fa669f56e119debc8c3645f2014c7963d16857

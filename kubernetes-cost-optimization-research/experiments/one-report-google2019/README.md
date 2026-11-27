@@ -1,6 +1,6 @@
 # One closed report on Google 2019
 
-After one week, does a workload benefit more from its own forecast errors than from the errors of equally recent, similar workloads? The [plan](../../research/design/paper-algorithm-plan.md) separates fewer reserved CPU units from a material increase in shortfalls. All outputs here use normalized CPU. Only the trial with generated data has run.
+After one week, does a workload benefit more from its own forecast errors than from the errors of equally recent, similar workloads? The [plan](../../research/design/paper-algorithm-plan.md) separates fewer reserved CPU units from a material increase in shortfalls. All outputs here use normalized CPU. Policy comparisons have run only on generated data.
 
 ## Quick start
 
@@ -46,6 +46,16 @@ Unordered shards are indexed on disk by cell, collection, instance and window en
 Before the independent-review fixes, on Linux x86-64 with an AMD Ryzen 5 5500U and Python 3.12.3, GNU time measured **17.85 s wall time and 63,084 KiB peak RSS (61.6 MiB)** for the command above. It generated 598,544 rows (2,048 collections, 34,210 instance events and 562,286 usage windows), closed 126 paired day-28 reports, and wrote all three outputs. This is a single end-to-end synthetic measurement. Input SHA-256 was `67fd966bed77be929792d302532d952ae8bbb6e7276f5670445010e799e49526`. Replay source SHA-256 was `b27a7d0c2941039156c81efd34d5f60cc1055c93a0e2532a871b21f12185a20e` over the concatenated bytes of run.py, trace.py, spool.py, policies.py, stats.py and synthetic.py in that order.
 
 Size the local scratch volume for the indexed input and output together. Peak RAM still depends on the largest collection-week, its event history, and the number of scored jobs retained for inference. Matching compares each eligible target against its cell's closed reports. Measure the largest real collection and paired cohort before extrapolating the benchmark to a full cell.
+
+## Offline eligibility funnel
+
+Run `python3 experiments/one-report-google2019/sql/duckdb/run.py a` from the project root. Omit the cell letters to process a–h sequentially. The runner uses the local DuckDB v1.2.2 CLI, six threads, a 12 GB limit and scratch space under `.state/funnel-local/`. Each [cell directory](results/funnel-local/) contains counts and shares in `funnel.csv`, input and code digests, and `candidates.parquet` for filtering usage by job ID within that cell. Candidates include day-14 issues in all cells and day-7 issues in development cells b and c.
+
+Days are right-open 24-hour blocks from 600 s (2019-05-01 07:00 UTC). Each cell records its IANA zone and local origin. Time-zero events initialize state. Collection spans use finite, positive event times. Alloc sets count separately. Exposure and active requests use retained job tasks with explicit zero alloc ID. Event-flag shares cover retained job events through day 28. Requests take effect at submit, schedule or pending/running update, reset on restart submit, and include updates exactly at issue. Zero-request tasks count separately. Flags 1, 4 and 5 and conflicting ties invalidate state, flag 3 invalidates the request, and flag 2 marks upper-bound terminal times.
+
+A `proxy_` stage substitutes running intervals for measured usage. History requires some running time on each of seven days. A close requires positive running time during the outcome week. Measured 90% coverage, positive usage p95, CPU-hours and duration-weighted shortfall await usage. Day-21 scaling strata are 0 unknown, 1 off, 2 constrained and 3 fully automated, with changes counted separately. Priority bands follow the August 2020 revision (100–115, 116–119 and 120–359, with the outer bands separate). [Trace findings](../../research/reports/Google%20cluster%20data%20group%20findings.md) · [Local preprocessing](../../data/google-clusterdata-2019/v3/README.md)
+
+Cell a has 5,726 download candidates. Their 239,496,838 of 944,056,240 retained event rows (25.37%) imply **about 111 GB** of candidate usage at the listed 407.5 GiB source size. This estimate assumes usage bytes follow retained event-row share. Filtering after downloading whole shards still transfers the full shards. [Cell a counts](results/funnel-local/a/funnel.csv)
 
 ## Before BigQuery
 

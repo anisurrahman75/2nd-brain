@@ -1,0 +1,6 @@
+cell=h
+zone=Europe/Brussels
+local_origin=2019-05-01 09:00:00
+duckdb=v1.2.2
+source_sha256=aeaca5efadf4ad5f76289ccf0a642c372cf94ae3b343d4bea28fe117eae8db16
+sorted_source_manifest_rows_sha256=cf249d98038f329d3b15f074b5f073c528fa2c8ec64ecb8f3a832e9ddbe27f63
