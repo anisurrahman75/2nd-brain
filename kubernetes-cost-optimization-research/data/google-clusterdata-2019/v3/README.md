@@ -14,7 +14,7 @@ Columns kept:
 
 - `collection_events`, `machine_events`, `machine_attributes`: every column.
 - `instance_events`: everything except `constraint`. `resource_request` is flattened to `request_cpus` and `request_memory`.
-- `instance_usage`: window bounds, instance and alloc keys, `avg_cpu`, `max_cpu`, `sample_cpu` and `sample_rate`. The memory fields and CPU distributions are dropped.
+- `instance_usage`: window bounds, instance and alloc keys, `avg_cpu`, `max_cpu`, `sample_cpu` and `sample_rate`. The memory fields and CPU distributions are dropped. Rows are kept only for the collections in the offline funnel's `candidates.parquet` for that cell (override the directory with `CANDIDATES`).
 
 Measured from the author's connection on 2026-11-26:
 

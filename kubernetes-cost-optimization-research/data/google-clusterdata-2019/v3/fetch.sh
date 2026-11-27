@@ -16,6 +16,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 DUCKDB=${DUCKDB:-$ROOT/.state/bin/duckdb}
 OUT=$HERE/processed
+# instance_usage keeps only the offline funnel's candidate collections for each cell.
+CANDIDATES=${CANDIDATES:-$ROOT/experiments/one-report-google2019/results/funnel-local}
 TMP=$HERE/raw/tmp
 mkdir -p "$OUT" "$TMP"
 
@@ -45,7 +47,11 @@ one() {  # cell name md5 size
   done
   [[ -s $raw ]] || { echo "FAILED $cell $name" >&2; return 1; }
   local rows where=""
-  if [[ $TABLE == instance_* ]]; then
+  if [[ $TABLE == instance_usage ]]; then
+    local keep="$CANDIDATES/$cell/candidates.parquet"
+    [[ -s $keep ]] || { echo "missing $keep: run the offline funnel for $cell first" >&2; return 1; }
+    where="WHERE collection_id IN (SELECT collection_id FROM read_parquet('$keep'))"
+  elif [[ $TABLE == instance_* ]]; then
     local drop="$OUT/$cell/short_collections.parquet"
     [[ -s $drop ]] || { echo "missing $drop: run droplist.sh $cell first" >&2; return 1; }
     where="WHERE collection_id NOT IN (SELECT collection_id FROM read_parquet('$drop'))"
@@ -58,7 +64,7 @@ one() {  # cell name md5 size
   echo "$(date +%T) $cell $name rows=$rows"
 }
 export -f one
-export TABLE COLS OUT TMP DUCKDB HERE
+export TABLE COLS OUT TMP DUCKDB HERE CANDIDATES
 
 for cell in $CELLS; do
   tok=""
