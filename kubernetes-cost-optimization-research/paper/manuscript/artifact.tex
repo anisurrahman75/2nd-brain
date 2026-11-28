@@ -15,7 +15,9 @@ The synthetic target regenerates an illustrative report, issue and close journal
 and summary in \path{results/synthetic} under the experiment. Its hashes
 identify generated inputs. Only a real-data release with audited extraction
 could populate the trace results. Build this manuscript from the same root
-with \verb|make -C paper manuscript|.
+with \verb|make -C paper manuscript|. To reproduce Table~\ref{tab:funnel}
+alone, run \verb|make -C paper funnel|. It reads the eight per-cell
+\path{funnel.csv} files in the experiment's \path{results/funnel-local} directory.
 
 The experiment README lists the input tables for each cell, describes the
 unpacked NDJSON export and gives the command for the pilot.

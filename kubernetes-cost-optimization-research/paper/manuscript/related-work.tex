@@ -1,4 +1,16 @@
 \section{Related Work}
+Tirmazi et al. compare five-minute peak CPU slack across vertical-scaling
+modes in Figure~14~\cite{tirmazi2020borg}. At each sampled task interval they measure the positive part of
+(request minus maximum usage) divided by the request. We ask how a schedule fixed before the
+week changes reservation and shortfall on the same observed instance-time.
+
+Bashir et al. study overcommitment on the recorded placements in cell~a,
+week~1, restricting the trace to top-level tasks in scheduling classes 2
+and 3~\cite{bashir2021limit}. They use a within-window 90th percentile as
+a peak proxy and cap usage at the historical limit to model contention.
+Our replay retains uncapped five-minute mean CPU so that an observed
+excursion above a request contributes to shortfall.
+
 Autopilot evaluates alternative per-job limits from historical usage,
 discounts earlier costs and charges for changes. It also draws on related
 executions~\cite{rzadca2020autopilot}. Its cost-based selector is a direct

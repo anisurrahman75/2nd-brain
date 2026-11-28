@@ -1,5 +1,5 @@
 \section{Results}
-All empirical entries are pending. Table~\ref{tab:funnel} records the
+All policy outcomes are \pending{}. Table~\ref{tab:funnel} records the
 population before comparing policies. Table~\ref{tab:pilot} separates the
 pilot decision from the held-out tests in Table~\ref{tab:primary}.
 Figure~\ref{fig:cells} locates the fleet estimate within its cell effects.
@@ -7,24 +7,27 @@ Tables~\ref{tab:methods} and~\ref{tab:sensitivity} distinguish changes in
 policy choice from changes in exposure or donor support. Figure~\ref{fig:equiv} gives the tracker equivalence criterion. The service
 endpoints in Table~\ref{tab:lab} require physical replay.
 \begin{table*}[t]
-\caption{Input-only eligibility funnel. Counts are per cell. Issue and close counts use each role's protocol clock. The paired share divides surviving jobs or integrated CPU by its all-job counterpart. Parentheses in a row label identify separately reported quantities.}\label{tab:funnel}
-\centering\small
-\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccccccc@{}}\toprule
-Input diagnostic & a (pilot) & b (dev.) & c (dev.) & d & e & f & g & h \\ \midrule
-Total job collections & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Span $\geq28$ days (left/right censored) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Eligible at first issue & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-First close / eligible at update & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Paired at final close & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Identifiable families / unknown jobs & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Related / unrelated donors per target & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Distinct rounded schedules per target & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Observed instance-hours (count) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Observed instance-time (hours) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Integrated usage (CPU-unit-hours) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Paired shares (jobs / CPU) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-\bottomrule\end{tabular*}
+\caption{Event-only eligibility diagnostics by cell. The day-7 issue is a
+separate lookback. The day-14 issue, day-21 close and day-28 survival form
+the sequential funnel. Scaling and priority each partition the day-21
+reports. The scaling-change row overlaps the mode counts.}\label{tab:funnel}
+\centering\footnotesize
+\input{.build/funnel.tex}
 \end{table*}
+
+The offline funnel substitutes event-defined running time for usage:
+history requires some running time on each lookback day, and a report
+can close with any running time in the outcome week. These counts bound
+the candidate population from above. Measured coverage, positive lookback
+p95, paired exposure and integrated CPU are \pending{}. We will replace
+the proxies after joining usage and applying the 90\% coverage rule.
+
+The latest recorded scaling mode through day~21 identifies the source of
+the historical request. OFF supplies a human-set baseline. CONSTRAINED
+and FULLY AUTOMATED supply observed Autopilot comparators, respectively
+with and without user bounds. UNKNOWN stays separate. The priority bands
+follow the August 2020 correction to the format report~\cite{wilkes2020trace}.
+These counts describe the comparison population before policy scoring.
 
 \begin{table*}[t]
 \caption{Extraction reconciliation. Record exclusions per cell in the released funnel. The pilot audit traces a migration from event records through the joined usage intervals.}\label{tab:audit}
@@ -94,35 +97,11 @@ h & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} 
 
 \begin{figure}[t]
 \centering\small
-\setlength{\unitlength}{1pt}
-\begin{picture}(224,107)
-\put(125,16){\line(0,1){87}}
-\put(157,16){\line(0,1){87}}
-\put(86,16){\line(1,0){105}}
-\put(125,6){\makebox(0,0){0\%}}
-\put(157,6){\makebox(0,0){5\%}}
-\put(211,101){\makebox(0,0){Effect [CI]}}
-\put(0,91){d}
-\put(211,91){\makebox(0,0){\pending{}}}
-\put(0,80){e}
-\put(211,80){\makebox(0,0){\pending{}}}
-\put(0,69){f}
-\put(211,69){\makebox(0,0){\pending{}}}
-\put(0,58){g}
-\put(211,58){\makebox(0,0){\pending{}}}
-\put(0,47){h}
-\put(211,47){\makebox(0,0){\pending{}}}
-\put(0,36){Equal-cell}
-\put(211,36){\makebox(0,0){\pending{}}}
-\put(0,25){Equal-collection}
-\put(211,25){\makebox(0,0){\pending{}}}
-\end{picture}
-\caption{Capacity reduction of E relative to P. The vertical lines mark
-zero reduction and the primary point target. Paired estimates and two-sided
-95\% intervals will share the horizontal axis. Leave-one-cell-out range
-(percent): \pending{}.}\label{fig:cells}
-\Description{Empty forest plot with rows for each cell and two summaries.
-The only plotted marks are the prespecified reference lines.}
+\input{.build/cells.tex}
+\caption{Capacity reduction of E relative to P in each confirmatory cell
+and under two weighting rules. Reference lines mark zero and the 5\%
+point target.}\label{fig:cells}
+\Description{Cell and aggregate capacity reductions, pending confirmation.}
 \end{figure}
 \begin{table*}[t]
 \caption{Secondary comparisons on common exposure. Effects are paired with 95\% intervals. For equivalence, the capacity statistic is the difference in reductions relative to P, in points. Report direct harm bounds in each indicated direction. All external methods and O are descriptive.}\label{tab:methods}
@@ -215,21 +194,10 @@ Paired differences, limit = request & \pending{} & \pending{} & \pending{} & \pe
 
 \begin{figure}[t]
 \centering\small
-\setlength{\unitlength}{1pt}
-\begin{picture}(214,49)
-\put(35,21){\line(1,0){144}}
-\put(59,17){\line(0,1){15}}
-\put(107,17){\line(0,1){7}}
-\put(155,17){\line(0,1){15}}
-\put(59,8){\makebox(0,0){$-2$}}
-\put(107,8){\makebox(0,0){0}}
-\put(155,8){\makebox(0,0){$+2$}}
-\put(107,41){\makebox(0,0){Paired estimate and interval: \pending{}}}
-\end{picture}
+\input{.build/equivalence.tex}
 \caption{Q-grid minus E in percentage points of capacity reduction
-relative to P. The outer ticks delimit the equivalence band. The
+relative to P. The equivalence band spans $-2$ to $+2$ points. The
 interval must fit within the band and direct harm bounds in
 Table~\ref{tab:methods} must pass in both directions.}\label{fig:equiv}
-\Description{Empty interval display with reference marks at minus two,
-zero and plus two percentage points.}
+\Description{Interval for the paired capacity contrast against the equivalence band.}
 \end{figure}

@@ -1,8 +1,20 @@
 \section{Experimental Design}
 \subsection{Population, exposure and audit}
-We will extract job collections from the eight May 2019 Google Borg cells~\cite{wilkes2020trace}.
-Exclude alloc-set records to avoid double counting and retain jobs inside
-allocations with their membership flagged. Preserve the vertical-scaling
+We used the local Parquet copy of Google ClusterData2019 v3, released under
+CC-BY 4.0 and accessed on 26--27 November 2026. The trace covers eight Borg
+cells in May 2019~\cite{tirmazi2020borg,wilkes2020trace}. The downloader
+verified each downloaded shard from the public per-cell buckets against its listed MD5 before projection
+and recorded its source size, digest and row count. The copy retains complete
+collection events. For instance events it omits placement constraints and
+flattens requests. The usage projection selects window bounds, instance and
+allocation keys, CPU measurements and sampling rate. The pre-filter removes
+instance rows for collections whose last event is terminal less than six days
+after their first positive event time, clipped to trace start. Such a span cannot touch all seven lookback days.
+Usage extraction further restricts rows to the cell's candidate IDs.
+
+The offline funnel counts alloc sets separately and reconstructs running
+time and active requests only for job tasks with an explicit zero
+allocation ID. Preserve the vertical-scaling
 mode known at issue, including unknown. Use cell, collection ID and
 instance index to track an instance across event-defined running episodes.
 Recover effective CPU requests from request-bearing events by cutoff.

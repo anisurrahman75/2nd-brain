@@ -13,6 +13,24 @@ remain subject to gaps that never mature into valid measurements. A common reque
 can cover the median replica while a busy replica repeatedly exceeds it,
 so the analysis scores excess on each observed instance.
 
+The 31-day window left-censors jobs present at time zero and right-censors
+jobs without a recorded terminal event. A span between finite events can
+therefore be much shorter than the job's lifetime. After seven warm-up days,
+only three complete evaluation weeks fit. We use right-open 24-hour day
+blocks from 00:00 PDT on May 1 for every cell. These cut through local civil
+days at different hours. Local calendar features and the common-PDT
+sensitivity use the same issue and block boundaries.
+
+Alloc-instance usage already includes its children. Restricting the funnel
+to top-level tasks avoids counting that CPU twice and limits inference about
+nested jobs. For prior executions we pool by cell, user and logical name.
+We never join hashes across cells because their cross-cell scope is
+undocumented. A logical name can merge distinct programs or split repeated runs.
+
+The public Parquet objects date from an undocumented April 2023 re-export.
+MD5 verifies transfer integrity. A comparison of unfiltered event row counts
+and key-column hashes against the released JSON for one cell is \pending{}.
+
 \paragraph{What does a shortfall measure?}
 Borg requests generally acted as runtime limits, with occasional bursting~\cite{wilkes2020trace}.
 For a candidate below the historical limit, usage measured above the
