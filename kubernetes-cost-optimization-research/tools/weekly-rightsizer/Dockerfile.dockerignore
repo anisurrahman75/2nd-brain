@@ -1,0 +1,9 @@
+**
+!experiments/
+!experiments/one-report-google2019/
+!experiments/one-report-google2019/policies.py
+!experiments/one-report-google2019/trace.py
+!tools/
+!tools/weekly-rightsizer/
+!tools/weekly-rightsizer/weekly_rightsizer/
+!tools/weekly-rightsizer/weekly_rightsizer/*.py

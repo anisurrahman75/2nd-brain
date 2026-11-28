@@ -1,0 +1,54 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: weekly-rightsizer
+spec:
+  schedule: "0 0 * * 3"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          serviceAccountName: weekly-rightsizer
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: report
+              image: weekly-rightsizer:prototype
+              args: ["--settings", "/config/settings.json", "--metrics"]
+              env:
+                - name: NAMESPACE
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.namespace
+                - name: PROMETHEUS_URL
+                  valueFrom:
+                    configMapKeyRef:
+                      name: weekly-rightsizer
+                      key: prometheus-url
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: state
+                  mountPath: /state
+                - name: settings
+                  mountPath: /config
+                  readOnly: true
+          volumes:
+            - name: state
+              persistentVolumeClaim:
+                claimName: weekly-rightsizer
+            - name: settings
+              configMap:
+                name: weekly-rightsizer

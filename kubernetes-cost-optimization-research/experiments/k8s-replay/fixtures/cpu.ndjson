@@ -1,0 +1,4 @@
+{"offset":0,"observed_s":0.04,"instance":"first","throttled_usec":202}
+{"offset":1,"observed_s":1.03,"instance":"first","throttled_usec":252}
+{"offset":2,"observed_s":2.04,"instance":"replacement","throttled_usec":12}
+{"offset":3,"observed_s":3.81,"error":"TimeoutError"}

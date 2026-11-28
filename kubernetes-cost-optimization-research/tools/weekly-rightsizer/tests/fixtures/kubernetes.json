@@ -1,0 +1,10 @@
+{
+  "replicasets": [
+    {"metadata":{"uid":"rs-1","ownerReferences":[{"controller":true,"kind":"Deployment","name":"web","uid":"deployment-1"}]}}
+  ],
+  "pods": [
+    {"metadata":{"name":"web-a","ownerReferences":[{"controller":true,"kind":"ReplicaSet","uid":"rs-1"}]},"status":{"phase":"Running"},"spec":{"containers":[{"name":"main","resources":{"requests":{"cpu":"500m"}}},{"name":"proxy","resources":{"requests":{"cpu":"100m"}}}]}},
+    {"metadata":{"name":"web-b","ownerReferences":[{"controller":true,"kind":"ReplicaSet","uid":"rs-1"}]},"status":{"phase":"Running"},"spec":{"containers":[{"name":"main","resources":{"requests":{"cpu":"500m"}}},{"name":"proxy","resources":{"requests":{"cpu":"100m"}}}]}},
+    {"metadata":{"name":"db-0","ownerReferences":[{"controller":true,"kind":"StatefulSet","name":"db","uid":"statefulset-1"}]},"status":{"phase":"Running"},"spec":{"containers":[{"name":"db","resources":{"requests":{"cpu":"1"}}}]}}
+  ]
+}
