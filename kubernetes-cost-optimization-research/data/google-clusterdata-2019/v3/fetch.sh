@@ -16,6 +16,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 DUCKDB=${DUCKDB:-$ROOT/.state/bin/duckdb}
 OUT=$HERE/processed
+# RECOVER=1 refetches only the collections that droplist.sh v1 wrongly dropped, into
+# processed/<cell>/<table>_recovered/ (instance_events only).
+SUFFIX=""
+if [[ ${RECOVER:-0} == 1 ]]; then
+  [[ $TABLE == instance_events ]] || { echo "RECOVER=1 supports instance_events only" >&2; exit 2; }
+  SUFFIX=_recovered
+fi
 # instance_usage keeps only the offline funnel's candidate collections for each cell.
 CANDIDATES=${CANDIDATES:-$ROOT/experiments/one-report-google2019/results/funnel-local}
 TMP=$HERE/raw/tmp
@@ -35,8 +42,9 @@ case $TABLE in
 esac
 
 one() {  # cell name md5 size
+  set -euo pipefail
   local cell=$1 name=$2 md5=$3 size=$4
-  local dest="$OUT/$cell/$TABLE/${name%.parquet.gz}.parquet"
+  local dest="$OUT/$cell/$TABLE$SUFFIX/${name%.parquet.gz}.parquet"
   [[ -s $dest ]] && return 0
   mkdir -p "$(dirname "$dest")"
   local raw="$TMP/$cell-$name"
@@ -47,7 +55,11 @@ one() {  # cell name md5 size
   done
   [[ -s $raw ]] || { echo "FAILED $cell $name" >&2; return 1; }
   local rows where=""
-  if [[ $TABLE == instance_usage ]]; then
+  if [[ -n $SUFFIX ]]; then
+    local keep="$OUT/$cell/recovered_collections.parquet"
+    [[ -s $keep ]] || { echo "missing $keep: run droplist.sh $cell first" >&2; return 1; }
+    where="WHERE collection_id IN (SELECT collection_id FROM read_parquet('$keep'))"
+  elif [[ $TABLE == instance_usage ]]; then
     local keep="$CANDIDATES/$cell/candidates.parquet"
     [[ -s $keep ]] || { echo "missing $keep: run the offline funnel for $cell first" >&2; return 1; }
     where="WHERE collection_id IN (SELECT collection_id FROM read_parquet('$keep'))"
@@ -58,13 +70,14 @@ one() {  # cell name md5 size
   fi
   rows=$("$DUCKDB" -noheader -list -c "COPY (SELECT $COLS FROM read_parquet('$raw') $where) TO '$dest.part' (FORMAT parquet, COMPRESSION zstd);
                                      SELECT count(*) FROM read_parquet('$dest.part');")
+  [[ $rows =~ ^[0-9]+$ ]] || { echo "FAILED $cell $name: bad row count '$rows'" >&2; rm -f "$dest.part"; return 1; }
   mv "$dest.part" "$dest"
   rm -f "$raw"
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$cell" "$TABLE" "$name" "$md5" "$size" "$rows" >> "$HERE/manifest.tsv"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$cell" "$TABLE$SUFFIX" "$name" "$md5" "$size" "$rows" >> "$HERE/manifest.tsv"
   echo "$(date +%T) $cell $name rows=$rows"
 }
 export -f one
-export TABLE COLS OUT TMP DUCKDB HERE CANDIDATES
+export TABLE COLS OUT TMP DUCKDB HERE CANDIDATES SUFFIX
 
 for cell in $CELLS; do
   tok=""
@@ -76,5 +89,6 @@ for cell in $CELLS; do
     tok=$(sed -n 's/.*"nextPageToken": *"\([^"]*\)".*/\1/p' <<<"$page")
     [[ -z $tok ]] && break
   done
-done | tr ',' ' ' | xargs -P "$JOBS" -L 1 bash -c 'one "$@"' _
-echo "done $TABLE $CELLS"
+done | tr ',' ' ' | xargs -P "$JOBS" -L 1 bash -c 'one "$@" || exit 255' _ ||
+  { echo "FAILED $TABLE$SUFFIX $CELLS: at least one shard failed; rerun to resume" >&2; exit 1; }
+echo "done $TABLE$SUFFIX $CELLS"
