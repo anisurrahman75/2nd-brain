@@ -32,6 +32,13 @@ Cloud tenants pay for the CPU they reserve, not the CPU they use, and production
 
 The paper reframes rightsizing from "which forecaster is most accurate" to a decision question operators actually face: how much should one week of a workload's own behaviour be allowed to change its bill? The shrinkage view gives a principled answer, with a built-in cold-start guarantee. The freshness controls make the claim falsifiable, and the public trace plus a released artifact make it reproducible.
 
+## From paper to production
+
+The method is deliberately lightweight: deterministic statistics with no model training, GPU or LLM calls. One workload's weekly recommendation costs milliseconds of CPU. That makes it practical to run inside any Kubernetes cluster:
+
+- **Weekly Kubernetes Job.** A CronJob reads the last seven days of CPU usage from Prometheus, runs the selector, and publishes a report for each workload. The report gives the recommended request for each time block, the reserved CPU-hours saved, the shortfall risk and the change count. Operators review and apply it, with read-only cluster access.
+- **Operator with a `RightsizingPolicy` CRD.** A controller applies each block's request through in-place pod resize. The spec exposes the knobs: the target workload, a mode (recommend, dry-run or apply), the shortfall target, the quantile grid and blocks per day, the change penalty, the strength of the fleet prior, CPU bounds, change caps, and rollback when shortfalls rise. The status reports the chosen policy, the weekly schedule and last week's savings.
+
 ## Data and artifact
 
 Google ClusterData2019 (Borg, eight cells, May 2019, CC-BY 4.0). The artifact includes the extraction SQL, eligibility funnel, protocol freeze records, seeds, hashes and the scripts that reproduce every table.
