@@ -22,7 +22,7 @@ def dispersion(ledger):
                 continue
             e, p = (row["issued_scores"][method] for method in ("E", "P"))
             values = ((p["r"] - e["r"], p["r"]), (e["hits"] - p["hits"], p["count"]),
-                          (e["v"] - 1.1*p["v"], p["time"]), (e["changes"] - p["changes"], 1))
+                      (e["v"] - 1.1*p["v"], p["time"]), (e["changes"] - p["changes"], 1))
             pairs.append((-row["audit"]["prior_exposure"], row["id"], values))
     if not pairs:
         raise ValueError("no paired pilot closures at day 28")
@@ -54,6 +54,8 @@ def projection(pilot, funnels):
             raise ValueError(f"missing or invalid day-28 proxy count for {cell}")
         sizes[cell] = int(counts[0])
     scale = sqrt(sum(1/n for n in sizes.values())) / len(sizes)
+    kept = [n-ceil(.1*n) for n in sizes.values()]
+    trimmed_scale = sqrt(sum(1/n for n in kept))/len(kept) if all(kept) else None
     z = NormalDist().inv_cdf
     table = ["# Projected day-28 precision for E versus P", "",
              f"Pilot paired collections: {pilot['collections']}. Planned proxy counts: " +
@@ -66,14 +68,11 @@ def projection(pilot, funnels):
         factor = z(.975)+z(.8) if capacity else z(.95)
         unit = (" pp", " pp", " CPU", " changes/week")[index]
         def width(influence_sd, multiplier):
-            if influence_sd is None:
+            if influence_sd is None or multiplier is None:
                 return "unavailable"
             return f"{factor*multiplier*influence_sd*(100 if index<2 else 1):.5g}{unit}"
         trimmed_sd = pilot["trimmed_endpoints"][name]["sd"]
-        # Apply the same largest-decile exclusion within each projected cell.
-        kept = [n-ceil(.1*n) for n in sizes.values()]
-        trimmed = (width(trimmed_sd, sqrt(sum(1/n for n in kept))/len(kept))
-                   if all(kept) else "unavailable")
+        trimmed = width(trimmed_sd, trimmed_scale)
         margin = ("5 pp", "1 pp", "0 CPU", "1 change/week")[index]
         quantity = "80% power MDE" if capacity else "One-sided 95% half-width"
         table.append(f"| {name} | {quantity} | {width(sd, scale)} | {trimmed} | {width(sd, hypot(scale,.1))} | {margin} |")

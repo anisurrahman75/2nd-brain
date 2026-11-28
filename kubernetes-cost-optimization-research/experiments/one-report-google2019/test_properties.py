@@ -405,7 +405,7 @@ class ReviewProperties(unittest.TestCase):
             diagnostics=json.loads((sealed/'diagnostics.json').read_text())
             self.assertEqual(diagnostics['c']['development_eligible'],4)
             scored=root/'scored'
-            with self.assertRaisesRegex(ValueError, "protocol freeze"):
+            with patch("protocol.RESULTS", root), self.assertRaisesRegex(ValueError, "protocol freeze"):
                 invoke(scored)
             counts['c']['usage']+=1
             manifest.write_text(json.dumps(counts))
