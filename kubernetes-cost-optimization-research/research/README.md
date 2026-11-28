@@ -4,6 +4,8 @@ Start with the [paper algorithm plan](design/paper-algorithm-plan.md) (the agree
 
 The [publication plan](publication-plan.md) lists target venues, deadlines and the recommended submission path.
 
+The [cluster deployment plan](design/cluster-deployment-plan.md) records how the recommender should later run in Kubernetes: a weekly Job first, then a CRD-based operator.
+
 The [forecast design review](design/forecast-review.md) records proposed controls for the traffic and cadence comparisons.
 
 ## Publication research reports
