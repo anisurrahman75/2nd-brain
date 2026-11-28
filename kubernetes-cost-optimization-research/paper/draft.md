@@ -1,4 +1,4 @@
-# When Should a CPU Recommender Trust a Workload’s Own History?
+# History-Aware CPU Cost Optimization for Cloud Workloads
 
 **Working manuscript.** We measure whether one week of a workload's own history improves its next CPU request schedule beyond what equally recent data from similar workloads provides. [Experimental protocol](../research/design/paper-algorithm-plan.md) · [Candidate titles](title-recommendations.md)
 
