@@ -277,7 +277,7 @@ def open_journals(directory):
         yield issues, closes
 
 
-def main():
+def main(argv=None):
     from stats import report, ledger_entry, writejson
     from synthetic import rows, large_rows
     p = argparse.ArgumentParser(description=__doc__)
@@ -285,6 +285,7 @@ def main():
     g.add_argument("--synthetic",action="store_true")
     g.add_argument("--synthetic-large", type=int, metavar="COLLECTIONS")
     g.add_argument("--input", nargs="+",type=Path)
+    g.add_argument("--fixture-input", nargs="+",type=Path,help="generated pilot fixture shards")
     g.add_argument("--local-extraction",nargs="+",type=Path,metavar="DIR")
     p.add_argument("--input-smoke",action="store_true",help="load records and reconstruct four weeks, then stop")
     p.add_argument("--smoke-collection",type=int,help="limit a local input smoke test to one collection")
@@ -296,14 +297,26 @@ def main():
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--phase",choices=["pilot","confirm"], default="pilot")
     p.add_argument("--draws",type=int,default=10000)
-    a = p.parse_args()
+    a = p.parse_args(argv)
     if a.draws < 1:
         p.error("--draws must be positive")
-    synthetic = a.synthetic or a.synthetic_large is not None
+    synthetic = bool(a.synthetic or a.synthetic_large is not None or a.fixture_input)
     if a.synthetic_large is not None and a.synthetic_large < 16:
         p.error("large fixture requires at least 16 collections")
     if synthetic and a.phase!="pilot":
         p.error("the fixture is pilot-only")
+    scoring = not (a.input_smoke or a.diagnostics_only)
+    if a.input and scoring and a.phase=="pilot":
+        p.error("observed pilot scoring requires a passed audit and --local-extraction")
+    freeze_sha256 = None
+    audited_counts = {}
+    from protocol import audited, verify_freeze
+    if a.phase=="confirm" and scoring:
+        if a.input and not a.manifest:
+            p.error("tagged confirmation input requires a frozen export manifest")
+        freeze_sha256 = verify_freeze(a.manifest, a.input)
+        if a.draws!=10000:
+            p.error("confirmation requires the registered 10000 paired draws")
     local_cells = {}
     if a.smoke_collection is not None and not (a.input_smoke and a.local_extraction):
         p.error("--smoke-collection requires --local-extraction and --input-smoke")
@@ -314,6 +327,8 @@ def main():
             p.error(f"unexpected or repeated local cell {cell}")
         if snapshot["status"]!="complete" and not a.input_smoke:
             p.error("partial snapshots require --input-smoke")
+        if scoring:
+            _, audited_counts[cell] = audited(cell, directory)
         local_cells[cell] = directory
     def source():
         if a.synthetic:
@@ -325,16 +340,19 @@ def main():
             for cell, directory in local_cells.items():
                 yield from local_rows(directory,cell,scratch,a.smoke_collection)
         else:
-            for path in a.input:
+            for path in a.input or a.fixture_input:
                 with path.open() as f:
                     for line in f:
-                        yield json.loads(line,parse_float=str)
+                        row = json.loads(line,parse_float=str)
+                        if a.phase=="pilot" and row["cell"]!="a":
+                            raise ValueError("pilot input requires only cell a")
+                        yield row
     digest = sha256()
     def hashing():
         for r in source():
             digest.update(json.dumps(r,sort_keys=True, separators=(",",":")).encode()+b"\n")
             yield r
-    manifest = json.loads(a.manifest.read_text()) if a.manifest else None
+    manifest = json.loads(a.manifest.read_text()) if a.manifest else audited_counts
     a.out.mkdir(parents=True, exist_ok=True)
     scratch_root = Path(__file__).resolve().parents[2]/".state" if local_cells else a.out
     with TemporaryDirectory(dir=scratch_root) as scratch:
@@ -393,6 +411,8 @@ def main():
         report(scratch, pooled, rec, cover, a.draws, synthetic, digest.hexdigest(), a.phase,
                archived=True, development=development,input_audit=input_audit,journals=journals,
                variants=dict(pdt=a.pdt,full_hours=a.full_hours,shorter=a.shorter))
+        if freeze_sha256:
+            writejson(a.out/"protocol.json", dict(freeze_sha256=freeze_sha256))
         for name in ("ledger.ndjson", "summary.json", "report.md"):
             (scratch/name).replace(a.out/name)
 

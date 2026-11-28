@@ -11,7 +11,7 @@ repeat the frequency analysis on fully observed hours. The close-time sensitivit
 of observations arriving across the weekly boundary. Both scoring clocks
 remain subject to gaps that never mature into valid measurements. A common request
 can cover the median replica while a busy replica repeatedly exceeds it,
-so the analysis scores excess on each observed instance.
+so the analysis scores shortfall on each observed instance.
 
 The 31-day window left-censors jobs present at time zero and right-censors
 jobs without a recorded terminal event. A span between finite events can
@@ -21,9 +21,7 @@ blocks from 00:00 PDT on May 1 for every cell. These cut through local civil
 days at different hours. Local calendar features and the common-PDT
 sensitivity use the same issue and block boundaries.
 
-Alloc-instance usage already includes its children. Restricting the funnel
-to top-level tasks avoids counting that CPU twice and limits inference about
-nested jobs. For prior executions we pool by cell, user and logical name.
+Alloc-instance usage already includes its children. The event-only funnel omits nested tasks. The planned usage join includes their task records and excludes aggregate alloc records to avoid double counting. For prior executions we pool by cell, user and logical name.
 We never join hashes across cells because their cross-cell scope is
 undocumented. A logical name can merge distinct programs or split repeated runs.
 
@@ -41,18 +39,16 @@ would have delivered. We will stratify by the recorded vertical-scaling
 setting and retain jobs with unknown settings as a separate group.
 
 \paragraph{Units and economic interpretation.}
-Reservation integrates the proposed request over observed instance-time in
-normalized Borg CPU-unit-hours. The trace supplies no conversion to
-physical cores. The cores-per-unit factor in the lab is an experimental
-choice that affects contention and rounding. A reduction in trace
-reservation establishes neither a removable node nor a change in billed
-capacity. The trace has no linked arrivals, latency measurements or bills
-with which to estimate those effects.
+The trace supplies neither physical cores per normalized CPU unit nor
+linked arrivals, latency or bills. The cores-per-unit factor in the lab
+affects contention and millicore rounding. At fixed node capacity, a
+smaller request can free CPU for another pod while billed node-hours
+stay constant.
 
 \paragraph{Five cells and one post-update week.}
 The estimand gives equal weight to the five held-out cells during the
 same calendar week. A few large collections can dominate one cell's
-reservation, and a fleet-wide load spike can affect all five cells at once.
+reserved CPU-hours, and a fleet-wide load spike can affect all five cells at once.
 We will report cell estimates, the leave-one-cell-out range and sensitivity
 to removing the largest collections. The paired bootstrap resamples jobs
 within each cell, conditional on the fitted rules, donors and realized

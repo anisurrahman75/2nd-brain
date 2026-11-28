@@ -45,7 +45,7 @@ Joined time before / after reconciliation & \pending{} & \pending{} \\
 \end{table*}
 
 \begin{table*}[t]
-\caption{Isolated pilot decision. For switch rates the denominator is eligible updated jobs. The pilot includes even-ID development and odd-ID evaluation jobs. The precision row reports minimum detectable capacity reduction and attainable widths for the three harm bounds. Check cold-start equality separately in confirmation.}\label{tab:pilot}
+\caption{Isolated pilot decision. For switch rates the denominator is eligible updated jobs. The pilot includes even-ID development and odd-ID evaluation jobs. The precision row reports minimum detectable reduction in reserved CPU-hours and attainable widths for the three harm bounds. Check cold-start equality separately in confirmation.}\label{tab:pilot}
 \centering\small
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}c@{}}\toprule
 Cell-a diagnostic & Value \\ \midrule
@@ -56,7 +56,7 @@ E vs. P: policy / schedule switch fractions & \pending{} \\
 E vs. refresh: policy / schedule switch fractions & \pending{} \\
 E vs. matched: policy / schedule switch fractions & \pending{} \\
 Paired reduction / frequency / volume / changes & \pending{} \\
-Capacity detectability / harm precision & \pending{} \\
+Detectable CPU-hour reduction / harm precision & \pending{} \\
 Largest-job contribution / donor reuse and distance & \pending{} \\
 Cold-start policy / schedule mismatches & \pending{} \\
 Dated freeze or scope revision & \pending{} \\
@@ -64,17 +64,17 @@ Dated freeze or scope revision & \pending{} \\
 \end{table*}
 
 \begin{table*}[t]
-\caption{Ordered tests after one report, days 21--28. Capacity entries are percent reduction with a two-sided 95\% interval. Each harm entry gives the estimate and one-sided upper 95\% bound. Frequency is in percentage points, volume in CPU per observed instance-hour and changes per collection-week. The primary point target is 5\%. Every row requires a positive lower capacity endpoint. Subsequent rows are descriptive after the first unsuccessful gate.}\label{tab:primary}
+\caption{Ordered tests after one report, days 21--28. Reserved CPU-hour entries are percent reduction with a two-sided 95\% interval. Each harm entry gives the estimate and one-sided upper 95\% bound. Frequency is in percentage points, volume in normalized CPU-hours per observed instance-hour and changes per collection-week. The primary point target is 5\%. Every row requires a positive lower bound on the reduction. Subsequent rows are descriptive after the first unsuccessful gate.}\label{tab:primary}
 \centering\small
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccccc@{}}\toprule
-E versus & Capacity [CI] & $100(F_E-F_Y)$ & $W_E-1.10W_Y$ & $M_E-M_Y$ & Undefined draws & Joint gate \\ \midrule
+E versus & Reduction [CI] & $100(F_E-F_Y)$ & $W_E-1.10W_Y$ & $M_E-M_Y$ & Undefined draws & Joint gate \\ \midrule
 P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 Pooled-refresh & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 Matched-other & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 \bottomrule\end{tabular*}
 \par\smallskip
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccc@{}}\toprule
-Method & Achieved frequency & Standardized volume & Mean changes & Conditional p95 excess \\ \midrule
+Method & Achieved frequency & Standardized volume & Mean changes & Conditional p95 shortfall \\ \midrule
 E & \pending{} & \pending{} & \pending{} & \pending{} \\
 P & \pending{} & \pending{} & \pending{} & \pending{} \\
 Pooled-refresh & \pending{} & \pending{} & \pending{} & \pending{} \\
@@ -83,10 +83,10 @@ Matched-other & \pending{} & \pending{} & \pending{} & \pending{} \\
 \end{table*}
 
 \begin{table*}[t]
-\caption{Paired denominators and integrated totals by confirmatory cell. Each reservation and volume entry will list E, P, pooled-refresh and matched-other in that order. Publish undefined-draw counts by comparator and cell.}\label{tab:cells}
+\caption{Paired denominators and integrated totals by confirmatory cell. Each reserved CPU-hour and shortfall volume entry will list E, P, pooled-refresh and matched-other in that order. Publish undefined-draw counts by comparator and cell.}\label{tab:cells}
 \centering\small
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccccc@{}}\toprule
-Cell & Jobs & Observed hours & Exposure share & Reservation (unit-h) & Excess (unit-h) & Undefined draws \\ \midrule
+Cell & Jobs & Observed hours & Exposure share & Reserved CPU (unit-h) & Shortfall (unit-h) & Undefined draws \\ \midrule
 d & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 e & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 f & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
@@ -98,16 +98,16 @@ h & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} 
 \begin{figure}[t]
 \centering\small
 \input{.build/cells.tex}
-\caption{Capacity reduction of E relative to P in each confirmatory cell
+\caption{Reduction in reserved CPU-hours for E relative to P in each confirmatory cell
 and under two weighting rules. Reference lines mark zero and the 5\%
 point target.}\label{fig:cells}
-\Description{Cell and aggregate capacity reductions, pending confirmation.}
+\Description{Cell and aggregate reserved CPU-hour reductions, pending confirmation.}
 \end{figure}
 \begin{table*}[t]
-\caption{Secondary comparisons on common exposure. Effects are paired with 95\% intervals. For equivalence, the capacity statistic is the difference in reductions relative to P, in points. Report direct harm bounds in each indicated direction. All external methods and O are descriptive.}\label{tab:methods}
+\caption{Secondary comparisons on common exposure. Effects are paired with 95\% intervals. For equivalence, the reserved CPU-hour statistic is the difference in reductions relative to P, in points. Report direct harm bounds in each indicated direction. All external methods and O are descriptive.}\label{tab:methods}
 \centering\small
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}ccccc@{}}\toprule
-Method or contrast & Capacity & Frequency & Volume & Changes & p95 excess \\ \midrule
+Method or contrast & CPU-hour reduction & Frequency & Volume & Changes & p95 shortfall \\ \midrule
 E vs. last-week winner & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 Q-grid vs. E-fixedK & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 E-fixedK vs. E & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
@@ -152,7 +152,7 @@ Supported targets & \pending{} & \pending{} & \pending{} & \pending{} & \pending
 Same-week related donors & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 Family bootstrap & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 Shortfall target sweep & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Change penalty sweep & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+Change cost sweep & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 Cross-cell transfer at zero, one and two reports & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 \bottomrule\end{tabular*}
 \par\smallskip
@@ -195,9 +195,9 @@ Paired differences, limit = request & \pending{} & \pending{} & \pending{} & \pe
 \begin{figure}[t]
 \centering\small
 \input{.build/equivalence.tex}
-\caption{Q-grid minus E in percentage points of capacity reduction
+\caption{Q-grid minus E in percentage points of reserved CPU-hour reduction
 relative to P. The equivalence band spans $-2$ to $+2$ points. The
 interval must fit within the band and direct harm bounds in
 Table~\ref{tab:methods} must pass in both directions.}\label{fig:equiv}
-\Description{Interval for the paired capacity contrast against the equivalence band.}
+\Description{Interval for the paired reserved CPU-hour contrast against the equivalence band.}
 \end{figure}

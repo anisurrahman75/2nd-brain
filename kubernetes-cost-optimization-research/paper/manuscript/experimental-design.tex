@@ -14,7 +14,7 @@ Usage extraction further restricts rows to the cell's candidate IDs.
 
 The offline funnel counts alloc sets separately and reconstructs running
 time and active requests only for job tasks with an explicit zero
-allocation ID. Preserve the vertical-scaling
+allocation ID. The planned usage join also includes job tasks inside allocs, labels membership and excludes alloc-set records to avoid double counting. Preserve the vertical-scaling
 mode known at issue, including unknown. Use cell, collection ID and
 instance index to track an instance across event-defined running episodes.
 Recover effective CPU requests from request-bearing events by cutoff.
@@ -53,7 +53,7 @@ A common-PDT sensitivity changes only the calendar features.
 Cell a alone supplies pilot outcomes. For the internal rehearsal split its
 jobs by stable ID parity into provisional development and pilot cohorts.
 Retain the production issue clock. Use the pilot to estimate detectable
-capacity reduction and precision on each harm, inspect feasibility crossings
+reduction in reserved CPU-hours and precision on each harm, inspect feasibility crossings
 and determine whether rounding leaves meaningful choices. If precision or
 schedule diversity is inadequate, narrow the claim or revise the design
 here. Record the reason for each pilot revision. Date and freeze the register, population rules, extraction, code and
@@ -79,15 +79,15 @@ at that cutoff. It must identify temporal overlap and report separately,
 including any alternative prior strengths or tracker step sizes.
 
 \subsection{Estimands and decisions}
-Within each confirmatory cell \(g\), sum reservations over paired jobs.
-For method \(X\) and comparator \(Y\) define capacity reduction as
+Within each confirmatory cell \(g\), sum reserved CPU-hours over paired jobs.
+For method \(X\) and comparator \(Y\) define reduction in reserved CPU-hours as
 \[
  D(X,Y)=1-\tfrac15\sum_{g\in\mathcal{G}}
                    R_{X,g}/R_{Y,g}.
 \]
-Here \(R_{X,g}\) is the total reservation of method \(X\) in cell \(g\), and \(\mathcal{G}=\{\mathrm{d,e,f,g,h}\}\). Each cell has equal weight, while jobs within a cell contribute their
-reserved capacity. For the equal-collection alternative, average individual
-reductions over jobs with positive comparator reservation and report their
+Here \(R_{X,g}\) is the total reserved CPU-hours of method \(X\) in cell \(g\), and \(\mathcal{G}=\{\mathrm{d,e,f,g,h}\}\). Each cell has equal weight, while jobs within a cell contribute their
+reserved CPU-hours. For the equal-collection alternative, average individual
+reductions over jobs with positive comparator reserved CPU-hours and report their
 count. Also report exposure shares,
 cell effects and leave-one-cell-out range. Within each cell compute frequency
 from total affected and observed instance-hour counts, volume per observed
@@ -96,9 +96,9 @@ instance-time, and mean changes per collection-week. Denote their equal-cell mea
 Use 10,000 paired percentile bootstrap draws with seed 20261124, sampling
 collections within fixed cells and retaining their entire method vectors.
 Recompute ratios and contrasts in every draw. If a cell has no paired
-jobs or its comparator reservation is zero, the equal-cell ratio is undefined.
+jobs or its comparator reserved CPU-hours are zero, the equal-cell ratio is undefined.
 An undefined observed ratio or even one undefined bootstrap ratio makes the
-capacity interval and joint gate inconclusive. Report affected draws by cell
+reserved CPU-hour reduction interval and joint gate inconclusive. Report affected draws by cell
 and retain defined harm estimates and bounds. Never discard undefined draws
 or reweight the remaining cells. Primary success requires
 \(D(E,P)\geq0.05\) and a positive lower two-sided 95\% endpoint. The 95th bootstrap percentiles of \(F_E-F_P\), \(W_E-1.10W_P\)
@@ -106,7 +106,7 @@ and \(M_E-M_P\) must be at most 0.01, zero and one, respectively. These are oper
 too wide to resolve them yield an inconclusive decision.
 
 Only after primary success test E against pooled-refresh, then matched-other.
-Each requires a positive lower two-sided 95\% capacity endpoint and the
+Each requires a positive lower two-sided 95\% endpoint for the reduction in reserved CPU-hours and the
 same three harm gates relative to that comparator. The 5\% point
 target applies only to E versus P. Stop confirmatory testing
 at the first failed gate. Examine shrinkage, block-count choice and grid
@@ -118,7 +118,7 @@ bounds passing in both directions. Report family-resampled uncertainty,
 the second-nearest unrelated donor and donor-supported subsets. Vary coverage,
 include valid shorter windows at actual duration, and recompute frequency
 on fully observed hours. Assess concentration by omitting the largest 10\%
-by prior exposure. Risk-target and change-penalty sweeps, shortfall curves and scale
+by prior exposure. Risk-target and change-cost sweeps, shortfall curves and scale
 sensitivities are descriptive. Any recovery fraction against O uses a common
 interval and cost, with numerator and denominator reported separately and
 unstable ratios suppressed. A traffic extension would require aligned

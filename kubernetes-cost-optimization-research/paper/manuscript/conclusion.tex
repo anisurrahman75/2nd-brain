@@ -1,12 +1,9 @@
 \section{Conclusion}
-One closed report gives the operator a first opportunity to change how a
-job's next week is sized. If E reduces reservation by at least 5\% against
-P, its interval excludes zero on the beneficial side and all three harm
-bounds pass, the trace supports updating for these five cells in this week.
-Only subsequent success against both the refreshed cell policy and the
-matched unrelated job would support attributing the gain to the job's own
-report. If rounding leaves the schedules unchanged, different policy
-choices have no effect on reservation. If the bounds are too wide, the
-value of retaining the report remains unresolved. Service performance
-requires the matched replay. A billing claim would additionally require
-evidence that the deployment changed billed capacity.
+At the second weekly issue, an operator can use the first closed report to
+revise the job's sizing rule. The primary test asks whether this update
+reduces reserved CPU-hours by at least 5\% against the fixed fleet rule,
+with a positive lower confidence bound and acceptable shortfall and change
+counts. Only a further reduction against both same-week controls within
+the harm bounds would support using the job's own report. All three tests
+concern one week in five cells. The matched replay addresses what the
+operator would observe when the requests take effect.

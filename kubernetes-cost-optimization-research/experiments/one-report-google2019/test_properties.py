@@ -115,7 +115,7 @@ class Properties(unittest.TestCase):
             for seed in (3,91):
                 out = directory/str(seed)
                 subprocess.run([sys.executable, Path(__file__).with_name("run.py"),
-                                "--input", *shards, "--out", out, "--draws","8"],
+                                "--fixture-input", *shards, "--out", out, "--draws","8"],
                                check=True, env=dict(os.environ, PYTHONHASHSEED=str(seed)))
                 outputs.append({f.name:f.read_bytes() for f in out.iterdir()})
             self.assertEqual(*outputs)
@@ -369,7 +369,7 @@ class ReviewProperties(unittest.TestCase):
                 if t==2:
                     raise RuntimeError('failed scoring')
                 return week(job,t,**options)
-            with patch('sys.argv',['run.py','--input',str(source),'--out',tmp]),patch.object(run,'week',side_effect=fail):
+            with patch('sys.argv',['run.py','--fixture-input',str(source),'--out',tmp]),patch.object(run,'week',side_effect=fail):
                 with self.assertRaisesRegex(RuntimeError,'failed scoring'):
                     run.main()
             issues=[json.loads(line) for line in (directory/'issues.ndjson').read_text().splitlines()]
@@ -405,14 +405,12 @@ class ReviewProperties(unittest.TestCase):
             diagnostics=json.loads((sealed/'diagnostics.json').read_text())
             self.assertEqual(diagnostics['c']['development_eligible'],4)
             scored=root/'scored'
-            invoke(scored)
-            summary=json.loads((scored/'summary.json').read_text())
-            self.assertEqual(summary['development'],{'b':4,'c':4})
-            self.assertEqual(set(summary['comparisons']['P']['totals']),set('defgh'))
+            with self.assertRaisesRegex(ValueError, "protocol freeze"):
+                invoke(scored)
             counts['c']['usage']+=1
             manifest.write_text(json.dumps(counts))
             with self.assertRaisesRegex(ValueError,'manifest'):
-                invoke(root/'truncated')
+                invoke(root/'truncated','--diagnostics-only')
 
     def test_extract_preserves_raw_job_population(self):
         import sqlite3

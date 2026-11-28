@@ -11,15 +11,27 @@ make test-one-report
 make one-report-synthetic
 ```
 
-From the experiment directory, ./synthetic.py writes the input fixture as NDJSON. For an actual cell-a export, use the command below. Each line must be an unpacked row, and multiple unordered export shards can follow --input. The output directory also holds a temporary SQLite file during replay. The ledger records each issue. The summary includes the input hash, source hashes, seed and interval estimates. Use --synthetic or --synthetic-large for labeled fixture runs.
+From the experiment directory, `./synthetic.py` writes generated NDJSON. Use `run.py --fixture-input SHARD... --out DIR` to replay generated shards with synthetic labels.
+
+## Full-cell audit, pilot and freeze
+
+Run each command from this directory. The full audit requires the downloader’s `done instance_usage` line for the cell, matching shard names and row counts for all three input tables, reconciled join cardinality and exposure, and coverage at most 100% for every instance-day.
 
 ```bash
-./run.py --phase pilot --input /path/to/cell-a.ndjson --out ../../.state/one-report/pilot
+python3 -B protocol.py full-audit a
+python3 -B protocol.py pilot a
+python3 -B protocol.py precision
+python3 -B protocol.py freeze
+python3 -B protocol.py confirm
 ```
+
+The audit publishes `results/extraction-audit-a/` and retains its hashed replay snapshot under `../../.state/`. When the saved candidate funnel database is available, `proxy-check.csv` reconciles all four weekly denominators. The pilot verifies the snapshot, trains on even IDs and evaluates odd IDs in a. It writes outcomes, paired dispersion and `precision.md` under `results/pilot-a/`. The precision command prints the table again. Counts for d–h are event-based upper bounds on paired jobs. Collection dispersion from one pilot week cannot measure week-wide shocks.
+
+Review the pilot and the [first-cell checklist](first-cell-checklist.md) before invoking freeze. The local extraction currently requires zero alloc ID for usage. Resolve its scope against the plan’s alloc-member rule before freezing. The dated `results/protocol-freeze.json` includes the register, cohort text, SQL, source hashes, Git HEAD and dirty flag, pilot input manifest digest, and cell assignment. Publication is exclusive. The freeze pins the completed pilot’s manifest rows and the downloader manifest prefix. Later cells can append rows. Run `full-audit CELL` after each b–h download completes. Confirmation verifies the freeze and each cell’s audit before scoring, uses b–c for development, and publishes `results/confirmation/`. Each workflow publishes to a fresh destination.
 
 ## Confirmation inputs, diagnostics and sensitivity runs
 
-Supply `--phase confirm --manifest counts.json` with the complete b–h export. The JSON object has one key per cell. Each value holds the three independently recorded source row counts, including explicit zeros, for example `{"collection": 80, "instance": 150, "usage": 12000}`. Counts refer to the export before deduplication and eligibility. A mismatch stops processing. After manifest reconciliation, an empty eligible development stratum requires a recorded protocol decision. The replay records the b and c eligible counts in `development.json`.
+For a tagged b–h export, freeze with `protocol.py freeze --manifest counts.json --input SHARD...` and supply `run.py --phase confirm --manifest counts.json --input SHARD... --out DIR`. The export mode binds the row-count manifest and the ordered shard hashes. The JSON object has one key per cell. Each value holds the three independently recorded source row counts, including explicit zeros, for example `{"collection": 80, "instance": 150, "usage": 12000}`. Counts refer to the export before deduplication and eligibility. A mismatch stops processing. After manifest reconciliation, an empty eligible development stratum requires a recorded protocol decision. The replay records the b and c eligible counts in `development.json`.
 
 Use `--diagnostics-only` in a fresh output directory for the pre-freeze funnel. It writes `diagnostics.json` with per-job and per-cell exposure and exclusions, schedule diversity at issue, donor counts among all eligible closures, update eligibility and paired job and CPU shares. Input CPU totals integrate accepted normalized CPU over observed instance-time. Each distinct instance-hour with any observation contributes one to the frequency denominator. The pilot shares use odd-ID evaluation jobs.
 

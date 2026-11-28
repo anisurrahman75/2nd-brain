@@ -16,6 +16,15 @@ SELECT w.*,coalesce(duration,0) AS split_us, coalesce(unknown_us,0) AS unknown_u
             ELSE 'accepted' END AS disposition
 FROM bounds w LEFT JOIN totals USING(collection_id,instance_index,window_id);
 
+-- Every source window has one joined record, even when it has no valid pieces.
+SELECT CASE WHEN EXISTS (
+    SELECT collection_id,instance_index,window_id FROM windows
+    EXCEPT ALL SELECT collection_id,instance_index,window_id FROM checked
+) OR EXISTS (
+    SELECT collection_id,instance_index,window_id FROM checked
+    EXCEPT ALL SELECT collection_id,instance_index,window_id FROM windows
+) THEN error('unexplained many-to-many expansion or lost source window') ELSE 1 END;
+
 COPY (
     SELECT disposition, count(*) AS unique_windows,sum(copies) AS source_rows,
            sum(copies-1) AS duplicate_rows,

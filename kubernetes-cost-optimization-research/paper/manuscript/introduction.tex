@@ -1,15 +1,14 @@
 \section{Introduction}
-At a weekly capacity review, an operator sees that a job exceeded its CPU
-request on several afternoons. A larger afternoon request would have covered
-the recorded peaks, but it would also reserve CPU on afternoons when the job
-is quiet. The operator has to decide whether those misses justify a different
-sizing rule for this job. If its peers saw the same surge, updating one rule
-for the fleet may suffice.
+A weekly report shows that a job exceeded its CPU request on several
+afternoons. At review, the operator must choose which requests to apply to
+its replicas next week. A higher afternoon request covers more of the
+observed load but reserves CPU on quiet days as well. A finer schedule
+can follow the peaks at the cost of more request changes. The report lets
+the operator compare these choices before committing to a week of changes.
 
-\emph{After one completed weekly report, can a workload's own outcomes
-reduce its next week's reserved CPU within prespecified limits on shortfall
-frequency, shortfall volume and request changes, even against equally recent
-feedback from other workloads?}
+\emph{After one completed report, does using the job's own outcomes reduce
+next-week reserved CPU-hours within limits on shortfall and request changes?
+Would equally recent feedback from other jobs yield the same benefit?}
 
 Every primary selector sees the target's latest week of CPU measurements and uses
 the same forecaster. What varies is whose record of past sizing decisions
@@ -27,12 +26,12 @@ schedule.
 \item A paired trace protocol starts each job under the same fleet-selected
 rule. It compares the own-report update first with that fixed rule, then
 with a same-week cell average and a matched unrelated job's report. A
-personalization claim requires a capacity benefit and acceptable harms at
+personalization claim requires a reduction in reserved CPU-hours and acceptable harms at
 each step.
 \item A matched Kubernetes replay design tests the service consequences of
 enacting the schedules. Identical offered arrivals under two CPU-limit
 settings allow throughput, tail latency and resize delays to be measured
-alongside the reservation arithmetic.
+alongside reserved CPU-hours.
 \end{itemize}
 The eligibility audit, confirmatory trace estimates and service measurements
 remain pending.

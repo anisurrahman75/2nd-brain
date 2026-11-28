@@ -2,7 +2,7 @@
 
 **Chosen title (2026-11-28):** History-Aware CPU Cost Optimization for Cloud Workloads
 
-The paper measures cost as reserved CPU-hours. State that once in the abstract so reviewers do not expect billing data. A claim about cloud bills needs the Kubernetes replay to convert reserved CPU into node-hours and prices.
+Define scheduling cost once in the abstract. The selector combines scaled reserved CPU-hours and change cost. The primary endpoint is reserved CPU-hours. A billing claim would require a Kubernetes replay that converts reservations to billed node-hours and applies prices.
 
 Optional subtitle, if a venue rewards a specific hook: "Own History versus Fleet Priors on Google Borg".
 

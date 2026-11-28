@@ -28,18 +28,19 @@ triggers abstention and retention of the current request.
 \subsection{Scoring a closed report}
 For interval piece \(i\), write \(u_i,r_i,\Delta_i\) for measured CPU,
 candidate request and observed duration in hours. Within one collection-week,
-reserved capacity and excess volume in normalized CPU-unit-hours are
+reserved CPU-hours and shortfall volume (both in normalized trace units) are
 \[
  R=\sum_i r_i\Delta_i,\qquad V=\sum_i (u_i-r_i)_+\Delta_i .
 \]
-Here \((v)_+=\max(v,0)\) for a real value \(v\). Frequency \(f\) divides the count of instance-hours with any positive
-excess by the count with any observed time. A partially observed hour
-thus has one vote in frequency and contributes only measured time to
-volume and reservation. Report the conditional p95 excess on intervals
-with positive excess, counting each measurement once per contiguous constant-request segment. Let \(s\) be the unweighted empirical p95 of
+Here \((v)_+=\max(v,0)\) for a real value \(v\). Shortfall frequency \(f\) is the fraction of observed
+instance-hours with any shortfall. A partially observed hour counts once
+in this fraction. Only its observed duration contributes to \(R\) and
+\(V\). For the conditional p95 shortfall magnitude, include only positive
+shortfalls and count each measurement once per contiguous segment with a
+constant request. Let \(s\) be the unweighted empirical p95 of
 lookback \(x_{ja}\) times observed instance-time in the scored week.
 Require positive scale and score cost
-as \(c=R/s+\gamma m\), with change penalty \(\gamma=0.005\), where \(m\) counts changes of the common request,
+as \(c=R/s+\gamma m\), with change cost per adjustment \(\gamma=0.005\), where \(m\) counts changes of the common request,
 including the transition from the archived start. Equal adjacent blocks
 contribute zero changes. Every alternative on a given report starts from
 the same issuing learner state.
@@ -47,8 +48,8 @@ the same issuing learner state.
 A measurement becomes available at its window end. For the primary outcome
 we let measurements mature, including windows ending just after the final
 cutoff. Split a straddling 300-second window at the cutoff. Each week
-receives its own duration and request for exposure, reservation, frequency,
-volume and conditional excess. Each second contributes once. The close-time
+receives its own duration and request for exposure, reserved CPU-hours, frequency,
+volume and conditional shortfall magnitude. Each second contributes once. The close-time
 sensitivity scores the same issued schedules using only measurements available
 at close and reports the duration excluded. A late piece can revise an
 outcome. Forecasts, development priors, archived feedback vectors and all
@@ -83,7 +84,7 @@ estimate and needs evaluation on the subsequent week.
 
 \subsection{Controls and references}
 The adaptive controls initialize at P, so E and both freshness controls
-score the same first issued policy. Pooled-refresh takes the mean score vector across eligible reports in the
+score the same twelve alternatives from a common starting request. Pooled-refresh takes the mean score vector across eligible reports in the
 cell at close and issues one shared setting per cell. Each collection counts once, including jobs that later disappear.
 Matched-other substitutes one unrelated collection's vector from the same
 cell and closed week. Both use E's prior, constraint and fallback. The

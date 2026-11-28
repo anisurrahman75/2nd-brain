@@ -2,6 +2,7 @@
 \usepackage{array}
 \IfFileExists{libertine.sty}{}{\usepackage{lmodern}}
 \newcommand{\pending}{\textit{pending}}
+\newcommand{\todo}[1]{\textit{TODO: #1}}
 \setcopyright{none}
 \acmDOI{}
 \acmISBN{}
@@ -12,18 +13,20 @@
 \author{Anonymous Author(s)}
 \begin{document}
 \begin{abstract}
-At its first weekly review, a workload has supplied one observation of how a
-week-long CPU request schedule performed. An operator could use that record,
-or update the schedule using equally recent evidence from other workloads.
-We specify a paired comparison of these decisions. Each report scores twelve
-schedules fixed at issue time. A selector combines the scores with a fleet
-prior and minimizes estimated reservation and change cost under a shortfall
-constraint. The primary endpoint is reserved CPU on observed instance-time
-in five Google Borg cells during the week following the first update.
-Separate bounds govern shortfall frequency, integrated excess CPU and request
-changes. A matched Kubernetes replay will examine the consequences of enacting
-the requests. The trace audit, held-out evaluation and service measurements
-are pending.
+At a weekly review, an operator uses a workload report to choose the CPU
+requests to apply over the next seven days. We define scheduling cost as
+reserved CPU-hours (in normalized trace units), divided by a weekly scale
+based on the workload's historical 95th-percentile CPU usage, plus a change cost for each request adjustment.
+Billing is outside scope unless a Kubernetes replay converts reservations
+to billed node-hours. We ask whether a workload's first completed report
+helps the operator choose a better schedule. The report scores twelve
+schedules archived before the week began. The selector combines those
+scores with fleet estimates and chooses the lowest estimated cost subject
+to a shortfall-frequency target. In five held-out Borg cells, we will
+compare next-week reserved CPU-hours against a fixed fleet rule and two
+rules using equally recent peer feedback. Separate bounds govern shortfall
+frequency, shortfall volume and request changes. A matched Kubernetes
+replay will measure service effects under identical offered arrivals.
 \end{abstract}
 \ccsdesc[500]{Computer systems organization~Cloud computing}
 \ccsdesc[300]{General and reference~Evaluation}
@@ -39,9 +42,16 @@ are pending.
 \input{related-work}
 \input{conclusion}
 \input{artifact}
+\section{Ethical Considerations}
+The study uses the public ClusterData2019 trace. Matching repeated jobs
+requires within-cell user and job identifiers. We use them only to group
+executions and exclude related donors. We will report aggregate outcomes
+and use synthetic identifiers in worked examples. The planned service
+replay applies request changes to a local test workload.
+\section{AI-Use Disclosure}
+\todo{Author to complete the disclosure before submission.}
 \clearpage
 \bibliographystyle{ACM-Reference-Format}
-% Bibliography notes include literal source paths with underscores.
 \begingroup
 \catcode`\_=12
 \bibliography{references}

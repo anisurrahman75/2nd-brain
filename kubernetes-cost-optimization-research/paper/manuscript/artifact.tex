@@ -1,26 +1,15 @@
 \section{Artifact and Reproduction}
-The trace experiment lives under the project root in
-\begin{verbatim}
-experiments/one-report-google2019
-\end{verbatim}
-This directory contains the SQL templates, renderer, fixture, trace
-reconstruction, policy implementation, replay code and tests. To exercise
-the fixture offline, run these commands from the project root:
+The offline fixture exercises trace reconstruction, scoring and report
+generation. With Python 3.9 or later and an IANA timezone database, run
+these commands from the artifact root:
 \begin{verbatim}
 make test-one-report
 make one-report-synthetic
 \end{verbatim}
-The fixture requires Python 3.9 or later and an IANA timezone database.
-The synthetic target regenerates an illustrative report, issue and close journals
-and summary in \path{results/synthetic} under the experiment. Its hashes
-identify generated inputs. Only a real-data release with audited extraction
-could populate the trace results. Build this manuscript from the same root
-with \verb|make -C paper manuscript|. To reproduce Table~\ref{tab:funnel}
-alone, run \verb|make -C paper funnel|. It reads the eight per-cell
-\path{funnel.csv} files in the experiment's \path{results/funnel-local} directory.
+The synthetic report and its issue and close journals
+illustrate the data format. To build the manuscript and its event funnel
+table, run \texttt{make} in the paper directory.
 
-The experiment README lists the input tables for each cell, describes the
-unpacked NDJSON export and gives the command for the pilot.
 The planned evidence package joins each result to its extraction SQL and
 schema snapshot, input hashes, environment versions, source revision,
 cell assignments, seed and dated protocol manifest. The eligibility release

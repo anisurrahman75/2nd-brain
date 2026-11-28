@@ -3,7 +3,7 @@ from interval_plot import confirmation, plot
 
 report = confirmation()
 if report is None:
-    print(r"\fbox{Capacity estimates and intervals: \pending{}}")
+    print(r"\fbox{Reserved CPU-hour reductions: \pending{}}")
 else:
     effects = report["comparisons"]["P"]
     rows = [(cell, effects["per_cell"][cell][0], None) for cell in "defgh"]

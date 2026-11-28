@@ -122,7 +122,9 @@ def finish(work, out, audit, cell, shards, candidates, status):
                 if col not in ('day','disposition','cpu_hours')} if rows else {}
 
     counts, days = totals("counts.csv"), totals("days.csv")
-    if counts.get("conservation_errors",0) or days.get("coverage_errors",0):
+    if days.get("coverage_errors",0):
+        raise ValueError("instance-day coverage exceeds 100%; inspect days.csv")
+    if counts.get("conservation_errors",0):
         raise ValueError("duration reconciliation failed; inspect counts.csv and days.csv")
     def ratio(a,b):
         return a/b if b else None
@@ -170,7 +172,7 @@ def finish(work, out, audit, cell, shards, candidates, status):
     with (audit/"population.csv").open() as f:
         retained = sum(int(r["source_rows"]) for r in csv.DictReader(f) if r["disposition"]=="retained")
     if retained != counts.get("source_rows",0):
-        raise ValueError("retained source rows differ from extracted rows")
+        raise ValueError("unexplained expansion or loss: retained source rows differ from extracted rows")
     tables = {"instance_usage":shards[0]}
     for table in ("collection_events","instance_events"):
         tables[table] = next((DATA/"processed"/cell/table).glob("*.parquet"))

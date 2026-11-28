@@ -2,7 +2,7 @@
 Tirmazi et al. compare five-minute peak CPU slack across vertical-scaling
 modes in Figure~14~\cite{tirmazi2020borg}. At each sampled task interval they measure the positive part of
 (request minus maximum usage) divided by the request. We ask how a schedule fixed before the
-week changes reservation and shortfall on the same observed instance-time.
+week changes reserved CPU-hours and shortfall on the same observed instance-time.
 
 Bashir et al. study overcommitment on the recorded placements in cell~a,
 week~1, restricting the trace to top-level tasks in scheduling classes 2
@@ -63,7 +63,7 @@ This protocol & CPU requests per block & Week ahead & One closed report & Fleet 
 Gupta and Kallus combine each problem's empirical distribution with an
 anchor distribution in Shrunken-SAA~\cite{gupta2022pooling}. Applied to
 weekly vectors of policy scores, the mixture produces E's weighted cost
-estimate. We perform the same arithmetic on violation frequency before
+estimate. We perform the same arithmetic on shortfall frequency before
 choosing a feasible policy. The fixed pseudo-count, constrained grid and
 adjacent test week are design choices for this deployment question. The
 pooling analysis supplies no performance guarantee for these choices.
