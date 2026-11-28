@@ -52,18 +52,19 @@ class FunnelTest(unittest.TestCase):
            (1,0,day_start(17),10,9,5,NULL,0);
         """
         bucket = (SQL / "bucket.sql").read_text().replace("DROP TABLE segments;", "")
-        samples = self.query(setup+sql+bucket+"""
+        histories = setup + sql + (SQL / "segments.sql").read_text() + bucket
+        samples = self.query(histories+"""
             SELECT day, effective_cpu,active FROM (VALUES (0),(3),(4),(7),(11),(14),(15),(16),(17)) d(day)
             JOIN segments ON time<=day_start(day) AND until_time>day_start(day)
             WHERE collection_id=1 ORDER BY day;
         """)
         self.assertEqual([(float(r["effective_cpu"]),int(r["active"])) for r in samples],
                          [(1,1),(2,1),(2,0),(-1,1),(3,1),(0,1),(-1,1),(4,0),(5,1)])
-        warmup = self.query(setup+sql+bucket+"""
+        warmup = self.query(histories+"""
             SELECT effective_cpu FROM segments WHERE collection_id=3 AND time=0;
         """)
         self.assertEqual(float(warmup[0]["effective_cpu"]), 6)
-        rows = self.query(setup+sql+bucket+"""
+        rows = self.query(histories+"""
             SELECT collection_id,w,instance_hours,day_mask FROM exposure WHERE collection_id<>3 ORDER BY w;
         """)
         self.assertEqual({r["collection_id"] for r in rows},{"1"})

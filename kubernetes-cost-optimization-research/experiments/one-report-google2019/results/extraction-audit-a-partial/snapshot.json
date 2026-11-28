@@ -1,0 +1,41 @@
+{
+  "status": "partial",
+  "audit_utc": "2026-11-27T18:32:39.054883+00:00",
+  "event_manifest_sha256": "98c9655c2962001e0b9982c284f34d4116819acf371f5c12402892873ff03cc6",
+  "cell": "a",
+  "zone": "America/New_York",
+  "duckdb": "v1.2.2",
+  "origin_us": 600000000,
+  "local_origin": "2019-05-01 03:00:00",
+  "day_hours": 24,
+  "usage_shards": 45,
+  "usage_sha256": "4d23d59bf03bb9ee4bf849e34fb37823de345727131e4ad4489407ce61fd0bb2",
+  "candidates_sha256": "67eaa03fc498dbc6de2566b8b23f9a476d3b5788df67a982e0a62bf1170658f7",
+  "extraction_sha256": "85579dcd35bf2f617e5373447e39e53e7ece84b1dd048b2420b91ac1046bf170",
+  "memory_limit": "12GB",
+  "threads": 6,
+  "counts": {
+    "unique_windows": 4765885,
+    "source_rows": 4765893,
+    "duplicate_rows": 8,
+    "unique_us": 1208924205000000,
+    "split_us": 1208924205000000,
+    "conservation_errors": 0,
+    "positive_duration_windows": 4765885,
+    "asof_event_hits": 4765885,
+    "known_at_start": 4638434,
+    "any_unknown_windows": 128762,
+    "any_zero_windows": 33256,
+    "unknown_us": 38188495122205,
+    "zero_us": 352769000000
+  },
+  "exposure": {
+    "running_us": 314380010541034497,
+    "observed_us": 1100511300000000,
+    "coverage_errors": 0
+  },
+  "asof_event_hit_share": 1.0,
+  "known_request_at_start_share": 0.9732576425994333,
+  "any_unknown_request_window_share": 0.027017437474886614,
+  "observed_proxy_share": 0.0035005765732562554
+}

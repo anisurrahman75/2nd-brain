@@ -57,6 +57,18 @@ A `proxy_` stage substitutes running intervals for measured usage. History requi
 
 Cell a has 5,726 download candidates. Their 239,496,838 of 944,056,240 retained event rows (25.37%) imply **about 111 GB** of candidate usage at the listed 407.5 GiB source size. This estimate assumes usage bytes follow retained event-row share. Filtering after downloading whole shards still transfers the full shards. [Cell a counts](results/funnel-local/a/funnel.csv)
 
+### Local extraction and input smoke test
+
+From this directory, freeze the visible `*.parquet` usage shards for one cell. Use fresh output directories for each snapshot. Add `--completion-log ../../.state/gcd2019-usage.log` only after the downloader records completion for that cell. Earlier snapshots are partial and the replay accepts them only with `--input-smoke`.
+
+```bash
+python3 -B sql/duckdb/extract.py a --out ../../.state/cell-a-snapshot --audit results/extraction-audit-a-partial-next
+python3 -B run.py --local-extraction ../../.state/cell-a-snapshot --input-smoke \
+  --smoke-collection 104019651467 --out ../../.state/cell-a-smoke
+```
+
+The extraction keeps whole usage windows and their multiplicities for replay. `pieces/*.parquet` holds their effective requests and microsecond weights split at event and day boundaries. Null requests preserve unknown exposure and zero requests form a separate stratum. Canonical instance transitions supply the same as-of state at issue. Collection metadata includes noncandidate relatives for family linking. DuckDB uses six threads, a 12 GB memory limit and scratch under `.state/`. The smoke command loads the three record kinds through the replay spool and reconstructs four weeks. [Partial cell-a audit](results/extraction-audit-a-partial/README.md)
+
 ## Before BigQuery
 
 - [ ] Read the [schema](https://github.com/google/cluster-data/blob/master/clusterdata_trace_format_v3.proto). Confirm cell and region. Time zero is an initial state. Start time 600,000,000 microseconds belongs to day zero.

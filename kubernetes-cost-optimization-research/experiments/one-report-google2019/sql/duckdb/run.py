@@ -68,7 +68,7 @@ def reduce_parts(cell, work, out):
         print(f"{cell} bucket {bucket+1}/64", flush=True)
         files = ",".join(map(quote, shards))
         run(f"CREATE TEMP VIEW part AS FROM read_parquet([{files}]);\n"
-            + sql_file("bucket.sql"))
+            + sql_file("segments.sql") + sql_file("bucket.sql"))
         for shard in shards:
             shard.unlink()
     print(f"{cell} linking families", flush=True)

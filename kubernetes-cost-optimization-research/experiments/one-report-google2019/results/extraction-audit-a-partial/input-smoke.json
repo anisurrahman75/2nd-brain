@@ -1,0 +1,14 @@
+{
+  "collection": 104019651467,
+  "input_sha256": "95d0e90923bf75d1a24428ea3a1f1dd7ec39811475b558309f64398d10101533",
+  "observed_us": 7200000000,
+  "rows": {
+    "collection": 3,
+    "instance": 9,
+    "usage": 25
+  },
+  "snapshots": {
+    "a": "4d23d59bf03bb9ee4bf849e34fb37823de345727131e4ad4489407ce61fd0bb2"
+  },
+  "synthetic": false
+}

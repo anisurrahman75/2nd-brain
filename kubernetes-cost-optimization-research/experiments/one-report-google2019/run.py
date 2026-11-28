@@ -285,6 +285,9 @@ def main():
     g.add_argument("--synthetic",action="store_true")
     g.add_argument("--synthetic-large", type=int, metavar="COLLECTIONS")
     g.add_argument("--input", nargs="+",type=Path)
+    g.add_argument("--local-extraction",nargs="+",type=Path,metavar="DIR")
+    p.add_argument("--input-smoke",action="store_true",help="load records and reconstruct four weeks, then stop")
+    p.add_argument("--smoke-collection",type=int,help="limit a local input smoke test to one collection")
     p.add_argument("--manifest",type=Path,help="source counts by cell and kind, required for confirmation")
     p.add_argument("--diagnostics-only",action="store_true")
     p.add_argument("--pdt",action="store_true")
@@ -301,11 +304,26 @@ def main():
         p.error("large fixture requires at least 16 collections")
     if synthetic and a.phase!="pilot":
         p.error("the fixture is pilot-only")
+    local_cells = {}
+    if a.smoke_collection is not None and not (a.input_smoke and a.local_extraction):
+        p.error("--smoke-collection requires --local-extraction and --input-smoke")
+    for directory in a.local_extraction or []:
+        snapshot = json.loads((directory/"snapshot.json").read_text())
+        cell = snapshot["cell"]
+        if cell in local_cells or cell not in ("a" if a.phase=="pilot" else "bcdefgh"):
+            p.error(f"unexpected or repeated local cell {cell}")
+        if snapshot["status"]!="complete" and not a.input_smoke:
+            p.error("partial snapshots require --input-smoke")
+        local_cells[cell] = directory
     def source():
         if a.synthetic:
             yield from rows()
         elif a.synthetic_large is not None:
             yield from large_rows(a.synthetic_large)
+        elif local_cells:
+            from local_rows import local_rows
+            for cell, directory in local_cells.items():
+                yield from local_rows(directory,cell,scratch,a.smoke_collection)
         else:
             for path in a.input:
                 with path.open() as f:
@@ -318,9 +336,25 @@ def main():
             yield r
     manifest = json.loads(a.manifest.read_text()) if a.manifest else None
     a.out.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=a.out) as scratch:
+    scratch_root = Path(__file__).resolve().parents[2]/".state" if local_cells else a.out
+    with TemporaryDirectory(dir=scratch_root) as scratch:
         scratch = Path(scratch)
         jobs = Spool(scratch/"rows.db", hashing())
+        if a.input_smoke:
+            with closing(jobs.db):
+                kinds = dict(jobs.db.execute("select kind,count(*) from records group by kind"))
+                if set(kinds)!={"collection","instance","usage"}:
+                    raise ValueError("smoke input requires records of all three kinds")
+                measured = 0
+                for (cell,) in jobs.db.execute("select distinct cell from records"):
+                    for _,job in jobs.items_for(cell):
+                        for index in range(4):
+                            measured += week(job,index,shorter=a.shorter).observed_us
+                writejson(a.out/"input-smoke.json",dict(rows=kinds,observed_us=measured,
+                    collection=a.smoke_collection,synthetic=synthetic,input_sha256=digest.hexdigest(),
+                    snapshots={c:json.loads((p/"snapshot.json").read_text())["usage_sha256"]
+                               for c,p in local_cells.items()}))
+            return
         if a.phase=="confirm":
             jobs.verify(manifest)
         def publish_diagnostics():
