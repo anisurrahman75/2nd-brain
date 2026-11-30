@@ -1,6 +1,6 @@
 # Publication plan
 
-Paper: "History-Aware CPU Cost Optimization for Cloud Workloads" — a Google ClusterData2019 replay study, written in ACM sigconf, about 12 pages.
+Paper: "History-Aware CPU and Memory Cost Optimization for Cloud Workloads" — a Google ClusterData2019 replay study, written in ACM sigconf, about 12 pages.
 
 Checked on 2026-11-26. Dates marked **verified** come from the official call. Dates marked **estimate** come from the previous year or an aggregator, so check the call before planning around them.
 

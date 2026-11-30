@@ -1,6 +1,8 @@
 # Paper title
 
-**Chosen title (2026-11-28):** History-Aware CPU Cost Optimization for Cloud Workloads
+**Chosen title (2026-11-30):** History-Aware CPU and Memory Cost Optimization for Cloud Workloads
+
+The title was changed from the 2026-11-28 CPU-only wording when memory became a confirmatory resource ([memory extension](../research/design/memory-extension.md)). The system name will be added as a prefix once it is chosen.
 
 Define scheduling cost once in the abstract. The selector combines scaled reserved CPU-hours and change cost. The primary endpoint is reserved CPU-hours. A billing claim would require a Kubernetes replay that converts reservations to billed node-hours and applies prices.
 

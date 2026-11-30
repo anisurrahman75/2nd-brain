@@ -1,6 +1,6 @@
 # Memory extension of the weekly report protocol
 
-**Status.** Pre-freeze change proposed on 2026-11-30, after the maintainer decided that the paper targets memory as well as CPU. The code changes below are implemented and pass offline fixture tests. No memory usage has been downloaded and no memory outcome has been computed. Every choice marked **Approve** needs the maintainer's sign-off before the pilot. Once approved, append the change entry in §7 to the [paper algorithm plan](paper-algorithm-plan.md).
+**Status.** Final, 2026-11-30. The maintainer delegated the review and the decisions to the implementer. The decisions are in §8 and the change entry is appended to the [paper algorithm plan](paper-algorithm-plan.md). The code passes offline fixture tests. No memory outcome has been computed. Settings may still be tuned on development data before the freeze, as described in the [tuning plan](tuning-plan.md).
 
 ## 1. What stays the same
 
@@ -38,7 +38,7 @@ Time: the source is 340–446 GB per cell at about 5.6 MB/s, so about 20 hours p
 
 Disk: the projected copy grows by roughly a third over CPU-only, so expect about 30–35 GB for cell a. Eight cells will not fit in the 86 GB that is free.
 
-**Maintainer decision pending.** The proposed delete-after-audit plan would break revalidation and lose inputs for the sensitivities. Keep the live inputs while using the current verifier. One option for the maintainer is to design a durable per-cell bundle containing both replay snapshots, per-resource population totals, source receipts, assigned memory, page cache and terminal events linked to original episodes. Verify the bundle against live inputs before publication, then demonstrate restoration, sensitivity reanalysis and the full audit-to-confirmation chain using offline verification before considering eviction. This option has no implementation or deletion authorization.
+**Decision (2026-11-30): durable bundles before any eviction.** Do not delete a cell's processed usage after its audit. Build a durable per-cell bundle first. It holds both replay snapshots, the per-resource population totals, the source receipts, assigned memory, page cache, and terminal events linked to their original episodes. Verify the bundle against the live inputs. Then show that restoration, sensitivity reanalysis and the full audit-to-confirmation chain all run from the bundle alone. Only after that may a cell's processed usage be evicted. Until the bundle exists, keep every downloaded cell live. Download the confirmation cells d–h only after the freeze. Disk then has to hold only cells a–c at the same time.
 
 ## 3. Why memory needs different settings
 
@@ -83,7 +83,7 @@ The production references are labelled adaptations, computed from window peaks:
 - **VPA-style:** the decayed 90th percentile of 24-hour peaks × 1.15, with a 24-hour half-life.
 - **Same-hour-last-week:** kept as a descriptive hourly reference. It is the one schedule that changes within the week.
 
-**Approve** the τ grid, the headroom set, ε = 1%, and the weekly block.
+**Decided:** the τ grid, the headroom set, ε = 1% and the weekly block, as listed above (§8).
 
 ## 5. Success criteria and order of tests
 
@@ -102,7 +102,7 @@ The proposed order of tests leaves the CPU claim's error rate unchanged:
 
 The joint confirmation publishes the six decisions in this order. Any failure or inconclusive result gives every later contrast the status `not_reached`. Each resource retains its descriptive estimates and bounds.
 
-**Combined cost (descriptive).** Total cost = CPU capacity + ρ × memory capacity, where ρ is the price of one normalized memory unit-hour relative to one normalized CPU unit-hour. Borg units are normalized to the largest machine, so ρ cannot be read off a price list. Report ρ ∈ {0.25, 0.5, 1, 2}, with 0.5 as the headline (VERIFY against a public cloud price ratio and the trace's machine shapes). The combined figure is never a gate. **Approve** the ρ set and the headline value.
+**Combined cost (descriptive).** Total cost = CPU capacity + ρ × memory capacity, where ρ is the price of one normalized memory unit-hour relative to one normalized CPU unit-hour. Borg units are normalized to the largest machine, so ρ cannot be read off a price list. Report ρ ∈ {0.25, 0.5, 1, 2}, with 0.5 as the headline. The combined figure is never a gate. **Decided** (§8): the set and the headline are fixed now, before any outcome, so neither can be picked to flatter the result.
 
 ## 6. Implementation and tests (done, 2026-11-30)
 
@@ -116,10 +116,29 @@ The funnel publishes CPU and memory membership, weekly running exposure and coun
 
 The labelled synthetic fixtures cover both resources. Offline verification on the uncommitted changes over `d5261a480041` passed **81 tests** with both `make test` and `python3 -B -m unittest` in the experiment directory. Both commands discover the same tests. The repository-level `make test` also passed those 81 tests, Go tests and vet, shell syntax and Python entry-point checks. Experiment Python/SQL source digest: `fc0bc14ab2879fd98c58a8ac37b53be093ff10057eb36b857438e55e5c801af0` (SHA-256 over sorted experiment-relative path, NUL and binary file SHA-256 for top-level Python and all Python/SQL under `sql/`). The observed pilot still requires maintainer approval. The OOM proxy, cache sensitivity, combined ρ cost and Kubernetes memory experiment remain future analyses.
 
-## 7. Change entry for the plan (append when approved)
+## 7. Change entry for the plan (appended 2026-11-30)
 
 > Pre-freeze change, 2026-11-30: memory becomes a confirmatory resource beside CPU. The CPU grid and selector are unchanged, with corrected inclusive gate arithmetic. Memory replays peak memory against `resource_request.memory` with τ ∈ {0.95, 0.99, 0.995, 1.0}, headroom h ∈ {1.0, 1.1, 1.2}, a single block per week, ε = 1%, and harm limits of 0.2 points, 1.10 V and 1 change. Memory is tested after the CPU primary in the fixed sequence of §8. The details are in [memory-extension.md](memory-extension.md).
 
-The title must then name both resources. Options:
-- *History-Aware CPU and Memory Cost Optimization for Cloud Workloads*
-- *History-Aware Resource Cost Optimization for Cloud Workloads*
+The title names both resources: *History-Aware CPU and Memory Cost Optimization for Cloud Workloads*.
+
+## 8. Decisions and reasons (2026-11-30)
+
+1. **The memory grid, ε and the weekly block are adopted.**
+   - The observation is a window peak, so τ = 1.0 with h = 1.0 reproduces the largest lookback peak. The top of the grid is therefore at least as safe as the Autopilot-style reference, apart from its 15% margin. That margin is matched by h = 1.1–1.2.
+   - The lower τ values and h = 1.0 are where savings come from.
+   - ε = 1% of instance-hours is five times stricter than CPU's target, which suits a resource whose shortfall can kill a task.
+   - The weekly block matches the cost of memory resizes, which may need a restart.
+   - Daily blocks and a page-cache-adjusted observation remain candidate variants in the tuning plan, decided on development data before the freeze.
+2. **The 0.2-point harm limit is adopted.** It is one fifth of CPU's limit, in proportion to the stricter target.
+3. **The fixed test sequence is adopted:** CPU E vs P, then memory E vs P, then the personalization contrasts, CPU first.
+   - This keeps the registered CPU claim's error rate and intervals unchanged.
+   - Co-primary claims at 97.5% each would have widened the registered CPU intervals.
+   - The cost is that memory is tested only if CPU passes. Memory's descriptive estimates are reported either way.
+4. **ρ ∈ {0.25, 0.5, 1, 2}, with 0.5 as the headline.**
+   - Normalized Borg units hide the machine shapes, so no single price list fixes ρ.
+   - ρ is the ratio of the price of a reference machine's memory to the price of its CPU. A general-purpose machine shape with a common memory-per-core ratio and published per-vCPU and per-GB prices gives a value inside this set.
+   - The paper will cite the specific price list used to compute ρ for one reference shape (TODO-verify before submission). It will show the whole set so that readers can apply their own ratio.
+   - Fixing the headline before outcomes matters more than its exact value.
+5. **Data retention: durable bundles before eviction**, as in §2. This is the reviewer's alternative. The disk constraint is met by downloading cells d–h only after the freeze, not by deleting audited inputs.
+6. **Title:** *History-Aware CPU and Memory Cost Optimization for Cloud Workloads*. The system name will be added as a prefix once chosen.

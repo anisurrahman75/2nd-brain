@@ -1,4 +1,4 @@
-# History-Aware CPU Cost Optimization for Cloud Workloads
+# History-Aware CPU and Memory Cost Optimization for Cloud Workloads
 
 ## In one sentence
 
