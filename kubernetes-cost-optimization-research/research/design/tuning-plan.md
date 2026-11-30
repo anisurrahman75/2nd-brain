@@ -60,6 +60,19 @@ Try these steps in this order, all before the freeze:
 
 Each of these is legitimate before the freeze, and none is legitimate after it.
 
+## 4a. Method changes that can save more
+
+The maintainer allows changing anything before the freeze (2026-11-30). These are ranked by expected saving:
+
+1. **Hourly CPU schedules.** Use K = 24, with the 168-hour forecast quantile per hour of the week instead of a block maximum. Block maxima waste capacity on every off-peak hour of the block.
+2. **Per-instance requests.** Size each instance separately inside a collection, rather than giving every instance the collection-wide maximum.
+3. **Memory without page cache.** Size memory to peak usage minus reclaimable page cache. Count a shortfall only against non-cache memory, and keep the OOM proxy as a check.
+4. **Daily memory blocks with in-place resize.** These shrink memory overnight. Charge γ per change to cover restart risk.
+5. **Pooling from similar workloads.** Draw E's prior from the same user or the same logical job name, rather than from the whole cell.
+6. **Joint CPU and memory selection.** Minimize CPU + ρ × memory under both shortfall targets, so that a slightly looser CPU setting can pay for a tighter memory one.
+
+Each variant runs through the same scorer and gates. A variant that wins on development data becomes E before the freeze, and the old E stays in the paper as an ablation.
+
 ## 5. Cost
 
 - **Compute.** Each configuration is one replay. Before searching, the replay scratch store has to be made compact. The exploratory preview showed that the current JSON-in-SQLite spool needs about 60 GB for 20% of cell a.
