@@ -1,6 +1,7 @@
 """Input-only eligibility and measurement accounting for every exported job."""
 from collections import Counter
 
+from resources import PROFILE
 from policies import Forecast, GRID, ZONES
 from trace import ORIGIN, frequency_hours, identities, initial, matured_outcome, time_at, week
 
@@ -54,7 +55,7 @@ def inspect_job(job, development, zone, shorter, full_hours):
                           instance_hours=len(w.peaks), frequency_hours=hours,
                           outcome_observed_us=primary.observed_us,
                           excluded_at_close_us=primary.observed_us-w.observed_us,
-                          cpu_hours=sum(float(x)*d for _, _, x, d in primary.pieces),
+                          **{f'{PROFILE.exposure_metric}_hours':sum(float(x)*d for _,_,x,d in primary.pieces)},
                           disposition=disposition, audit=dict(w.audit)))
         issue = t+1
         if issue not in ((1,) if development else (2, 3)):
@@ -86,8 +87,9 @@ def diagnostics(items, cells, pilot=False, shorter=False, full_hours=False, pdt=
             r.update(related=logical[key]-int(r["closed"]) if key else 0,
                      unrelated=len(known)-families[family] if key else 0)
         population = [r for r in jobs.values() if not r["development"]]
-        exposure = sum(r["weeks"][3]["cpu_hours"] for r in population)
-        used = sum(r["weeks"][3]["cpu_hours"] for r in population if r["paired"])
+        metric = PROFILE.exposure_metric
+        exposure = sum(r["weeks"][3][f"{metric}_hours"] for r in population)
+        used = sum(r["weeks"][3][f"{metric}_hours"] for r in population if r["paired"])
         paired = sum(r["paired"] for r in population)
         totals = []
         for t in range(4):
@@ -95,9 +97,11 @@ def diagnostics(items, cells, pilot=False, shorter=False, full_hours=False, pdt=
             for r in jobs.values():
                 counts.update(r["weeks"][t]["audit"])
             totals.append(dict(counts))
-        output[cell] = dict(jobs=jobs, audit_by_week=totals,
+        output[cell] = dict(resource=PROFILE.name, unit=PROFILE.unit, jobs=jobs, audit_by_week=totals,
                             development_eligible=sum(r["development_closed"] for r in jobs.values()),
-                            paired_jobs=paired, total_jobs=len(population), paired_cpu_hours=used,
-                            total_cpu_hours=exposure, paired_job_share=paired/len(population) if population else None,
-                            candidate_paired_cpu_share=used/exposure if exposure else None, paired_cpu_share=None)
+                            paired_jobs=paired, total_jobs=len(population), eligible_jobs=sum(r['issues'].get(2,{}).get('eligible',False) for r in population),
+                             paired_job_share=paired/len(population) if population else None,
+                            **{f"paired_{metric}_hours":used, f"total_{metric}_hours":exposure,
+                               f"candidate_paired_{metric}_share":used/exposure if exposure else None,
+                               f"paired_{metric}_share":None})
     return output

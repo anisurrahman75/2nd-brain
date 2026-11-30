@@ -46,8 +46,9 @@ def verify_provenance(cell):
     candidates = EXPERIMENT/"results/funnel-local"/cell/"candidates.parquet"
     if json.loads(candidates.with_name("candidate-binding.json").read_text())!=candidate_binding(cell,candidates):
         raise ValueError("candidate funnel provenance differs")
-    return subprocess.check_output([DATA/"verify_provenance",cell,candidates,
-                    base/"source-inventory.tsv","--data",DATA],text=True).strip()
+    receipt = json.loads(subprocess.check_output([DATA/"verify_provenance",cell,candidates,
+                        base/"source-inventory.tsv","--data",DATA,"--json"],text=True))
+    return receipt["sha256"], [base/"instance_usage"/name for name in receipt["shards"]]
 
 
 def partition_inputs(work, cell, candidates, shards):
@@ -263,12 +264,12 @@ def main():
     shards = shards_for(DATA/"processed"/a.cell, "instance_usage")
     if not shards:
         parser.error("no finished usage shards")
-    candidates = EXPERIMENT / "results/funnel-local" / a.cell / "candidates.parquet"
+    candidates = EXPERIMENT / "results/funnel-local" / a.cell / PROFILE.name / "candidates.parquet"
     out.mkdir(parents=True)
     with TemporaryDirectory(dir=scratch,prefix="extract-") as tmp:
         work = Path(tmp)
         if status=="complete":
-            verify_provenance(a.cell)
+            _, shards = verify_provenance(a.cell)
             inventory(work,a.cell,manifest_rows(a.cell))
         partition_inputs(work,a.cell,candidates,shards)
         reduce(work,out,a.cell)

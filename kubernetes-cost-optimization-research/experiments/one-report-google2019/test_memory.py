@@ -30,14 +30,15 @@ def child(code, resource="memory", check=True):
 
 class MemoryProfileTest(unittest.TestCase):
     def test_cpu_profile_is_the_registered_protocol(self):
-        from fractions import Fraction
-        from policies import GRID, EPS, TAUS
-        from resources import CPU, PROFILE
-        self.assertIs(PROFILE, CPU)
-        self.assertEqual(TAUS, (.80, .90, .95, .99))
-        self.assertEqual(GRID, tuple((q, k) for q in (.99, .95, .90, .80) for k in (1, 2, 4)))
-        self.assertEqual(EPS, Fraction(1, 20))
-        self.assertEqual(CPU.harm_limits, (.01, 0, 1))
+        child("""
+            from fractions import Fraction
+            from policies import GRID, EPS, TAUS
+            from resources import CPU, PROFILE
+            assert PROFILE is CPU
+            assert TAUS == (.80, .90, .95, .99)
+            assert GRID == tuple((q,k) for q in reversed(TAUS) for k in (1,2,4))
+            assert EPS == Fraction(1,20) and CPU.harm_limits == (.01,0,1)
+        """, resource="cpu")
 
     def test_unknown_resource_is_rejected(self):
         result = child("import resources", resource="disk", check=False)
@@ -64,8 +65,10 @@ class MemoryProfileTest(unittest.TestCase):
             assert gate_decision(.08, (.06, .10), (0, -1, 0), (.001, 0, 0), True) == "passed"
             assert gate_decision(.04, (.02, .06), (0, -1, 0), (.001, 0, 0), True) == "point_criterion_unmet"
         """)
-        from stats import gate_decision
-        self.assertEqual(gate_decision(.08, (.06, .10), (0, -1, 0), (.005, 0, 0), True), "passed")
+        child("""
+            from stats import gate_decision
+            assert gate_decision(.08,(.06,.10),(0,-1,0),(.005,0,0),True) == "passed"
+        """, resource="cpu")
 
     def test_weekly_schedule_with_headroom(self):
         child("""
@@ -121,6 +124,8 @@ class MemoryReplayTest(unittest.TestCase):
             self.assertIn("limits 0.002, 0, 1", (out/"report.md").read_text())
             issued = [json.loads(line) for line in (out/"issues.ndjson").read_text().splitlines()]
             issued = [r for r in issued if r["action"] == "issue"]
+            self.assertIn("eps 0.01",summary["dose"])
+            self.assertTrue(all(r["resource"]=="memory" and r["unit"]=="normalized_memory" for r in issued))
             self.assertTrue(issued)
             for record in issued:
                 # Every selectable policy holds one request for the week; at issue, E is P.
@@ -177,6 +182,10 @@ class MemoryReplayTest(unittest.TestCase):
                                       env=dict(os.environ, ONE_REPORT_RESOURCE="cpu", DUCKDB=CLI))
             self.assertNotEqual(mismatch.returncode, 0)
             self.assertIn("replays memory, not cpu", mismatch.stderr)
+            clean = work/"clean/experiments"/EXPERIMENT.name
+            shutil.copytree(EXPERIMENT,clean,ignore=shutil.ignore_patterns("results","__pycache__"))
+            args[2] = str(clean/"run.py")
+            self.assertFalse((work/"clean/.state").exists())
             subprocess.run(args+[str(work/"memory-smoke")], cwd=EXPERIMENT, check=True, capture_output=True,
                            env=dict(os.environ, ONE_REPORT_RESOURCE="memory", DUCKDB=CLI))
             smoke = json.loads((work/"memory-smoke/input-smoke.json").read_text())

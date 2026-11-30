@@ -6,6 +6,9 @@ from fractions import Fraction
 
 SOURCE = Path(__file__).resolve().parents[3] / "experiments/one-report-google2019"
 sys.path.insert(0, str(SOURCE))
+from resources import active
+if active().name != 'cpu':
+    raise ValueError('weekly rightsizer requires CPU')
 import policies
 from trace import Week, HOUR, WEEK, ORIGIN
 

@@ -299,6 +299,8 @@ def main(argv=None):
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--phase",choices=["pilot","confirm"], default="pilot")
     p.add_argument("--draws",type=int,default=10000)
+    from resources import active
+    active()
     a = p.parse_args(argv)
     if a.draws < 1:
         p.error("--draws must be positive")
@@ -360,20 +362,23 @@ def main(argv=None):
     manifest = json.loads(a.manifest.read_text()) if a.manifest and not local_cells else audited_counts
     a.out.mkdir(parents=True, exist_ok=True)
     scratch_root = Path(__file__).resolve().parents[2]/".state" if local_cells else a.out
+    scratch_root.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=scratch_root) as scratch:
         scratch = Path(scratch)
         jobs = Spool(scratch/"rows.db", hashing())
         if a.input_smoke:
             with closing(jobs.db):
-                kinds = dict(jobs.db.execute("select kind,count(*) from records group by kind"))
+                kinds = defaultdict(int)
+                for (_, kind), n in jobs.counts.items():
+                    kinds[kind] += n
                 if set(kinds)!={"collection","instance","usage"}:
                     raise ValueError("smoke input requires records of all three kinds")
                 measured = 0
-                for (cell,) in jobs.db.execute("select distinct cell from records"):
+                for cell in sorted({c for c,_ in jobs.counts}):
                     for _,job in jobs.items_for(cell):
                         for index in range(4):
                             measured += week(job,index,shorter=a.shorter).observed_us
-                writejson(a.out/"input-smoke.json",dict(rows=kinds,observed_us=measured,
+                writejson(a.out/"input-smoke.json",dict(resource=PROFILE.name,unit=PROFILE.unit,rows=kinds,observed_us=measured,
                     collection=a.smoke_collection,synthetic=synthetic,input_sha256=digest.hexdigest(),
                     snapshots={c:json.loads((p/"snapshot.json").read_text())["usage_sha256"]
                                for c,p in local_cells.items()}))
@@ -387,15 +392,17 @@ def main(argv=None):
                 if cell not in audited_counts:
                     continue
                 import csv
-                from protocol import RESULTS
-                with (RESULTS/f"extraction-audit-{cell}/usage-population.csv").open() as f:
+                from protocol import resource_results
+                with (resource_results()/f"extraction-audit-{cell}/usage-population.csv").open() as f:
                     population = list(csv.DictReader(f))
                 diag[cell]["raw_usage_population"] = population
-                cpu = sum(float(r["cpu_us"] or 0) for r in population
+                metric = PROFILE.exposure_metric
+                integral = PROFILE.population_integral
+                cpu = sum(float(r[integral] or 0) for r in population
                           if 21<=int(r["day"])<28 and r["allocation"]=="top_level" and r["collection_type"]=="0"
                           and (a.phase!="pilot" or r["odd_id"]=="true"))/HOUR
-                diag[cell]["raw_population_cpu_hours"] = cpu
-                diag[cell]["paired_cpu_share"] = diag[cell]["paired_cpu_hours"]/cpu if cpu else None
+                diag[cell][f"raw_population_{metric}_hours"] = cpu
+                diag[cell][f"paired_{metric}_share"] = diag[cell][f"paired_{metric}_hours"]/cpu if cpu else None
             writejson(a.out/"diagnostics.json",diag)
             return {cell:values["audit_by_week"] for cell,values in diag.items()}
         if a.diagnostics_only:
@@ -408,7 +415,7 @@ def main(argv=None):
             journals = dict(issues=Path(issues.name).name,closes=Path(closes.name).name)
             def archive(t, cell, ident, rec):
                 entry = ledger_entry(cell, ident, rec, synthetic, a.phase)
-                key = dict(cell=cell,id=ident,issue=entry["issue"],label=label)
+                key = dict(resource=PROFILE.name,unit=PROFILE.unit,cell=cell,id=ident,issue=entry["issue"],label=label)
                 print(json.dumps(dict(**key,action="close",disposition="closed" if rec.vector else "attrition",
                     issued_scores=entry["close_time_scores"],scores=entry["scores"])),file=closes,flush=True)
                 print(json.dumps(dict(**key,action="matured",issued_scores=entry["issued_scores"],
@@ -418,13 +425,13 @@ def main(argv=None):
                         policy=rec.policy["O"],starts=rec.metrics["O_path_starts"])),file=closes,flush=True)
                 print(json.dumps(entry), file=ledger)
             def persist_issue(issue):
-                print(json.dumps(dict(issue,label=label)),file=issues,flush=True)
+                print(json.dumps(dict(issue,label=label,resource=PROFILE.name,unit=PROFILE.unit)),file=issues,flush=True)
             try:
                 pooled, rec, cover = replay(jobs, a.phase=="pilot", archive, persist_issue,
                                             manifest,development,a.pdt,a.shorter,a.full_hours)
             finally:
                 if development:
-                    writejson(a.out/"development.json",development)
+                    writejson(a.out/"development.json",dict(resource=PROFILE.name,unit=PROFILE.unit,cells=development))
             input_audit=publish_diagnostics()
         report(scratch, pooled, rec, cover, a.draws, synthetic, digest.hexdigest(), a.phase,
                archived=True, development=development,input_audit=input_audit,journals=journals,

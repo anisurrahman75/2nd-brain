@@ -18,23 +18,28 @@ from trace import quantile
 SEED = 20261124
 
 
+def reservation(s):
+    exact = getattr(s, "reservation_us", None)
+    return Fraction(exact)/HOUR if exact is not None else Fraction(str(s.r))
+
+
 def paired_vector(a,b):
     def volume(s):
         raw = getattr(s,"volume_cpu_us",None)
         return Fraction(raw)/HOUR if raw is not None else Fraction(str(s.v))
     observed = Fraction(a.observed_us,HOUR) if getattr(a,"observed_us",None) is not None else Fraction(str(a.time))
-    return (a.r,b.r,a.hits-b.hits,a.count,volume(a),volume(b),observed,a.changes-b.changes,1)
+    return (reservation(a),reservation(b),a.hits-b.hits,a.count,volume(a),volume(b),observed,a.changes-b.changes,1)
 
 
 def cell_stats(rows):
     if not rows:
         return (None,)*4
     columns = list(zip(*rows))
-    for index in (4,5):
+    for index in (0,1,4,5):
         columns[index] = [v if isinstance(v,Fraction) else Fraction(str(v)) for v in columns[index]]
     ra,rb,d,n,va,vb,h,changes,count,*denom = map(sum,columns)
     base = denom[0] if denom else rb
-    return ((rb-ra)/base if base>0 else None,d/n,(10*va-11*vb)/(10*Fraction(str(h))),changes/count)
+    return ((rb-ra)/base if base>0 else None,Fraction(d,n),(10*va-11*vb)/(10*Fraction(str(h))),changes/count)
 
 
 def combine(cells):
@@ -52,10 +57,10 @@ def interval(values):
 def gate_decision(point, interval, lower, upper, primary):
     if interval is None:
         return "inconclusive"
-    limits = PROFILE.harm_limits
+    limits = tuple(Fraction(str(x)) for x in PROFILE.harm_limits)
     if any(x>limit for x,limit in zip(lower,limits)):
         return "excess_harm"
-    if point<=0 or primary and point<PROFILE.min_reduction:
+    if point<=0 or primary and point<Fraction(str(PROFILE.min_reduction)):
         return "point_criterion_unmet"
     if interval[0]<=0 or any(x>limit for x,limit in zip(upper,limits)):
         return "inconclusive"
@@ -69,7 +74,7 @@ def compare(data, baseline, draws, method="E", denominator=None, family=False, f
         scores = r.close_scores if close_time else r.result
         row=paired_vector(scores[method],scores[baseline])
         if denominator:
-            row += (scores[denominator].r,)
+            row += (reservation(scores[denominator]),)
         groups[c].append(row)
         clusters[c][r.metrics["family"] if family else i].append(row)
     for cell in sorted(fixed_cells):
@@ -82,12 +87,20 @@ def compare(data, baseline, draws, method="E", denominator=None, family=False, f
     point=combine(per_cell.values())
     rng = random.Random(SEED)
     units={c:list(by_id.values()) for c,by_id in clusters.items()}
+    small_cells = {c:{} for c,v in units.items() if len(v)<=4}
     undefined=dict.fromkeys(groups,0)
     samples=[]
     for _ in range(draws):
         cells=[]
         for c,v in units.items():
-            draw=cell_stats([row for cluster in rng.choices(v,k=len(v)) for row in cluster])
+            if c in small_cells:
+                indices = tuple(rng.choices(range(len(v)),k=len(v)))
+                cache = small_cells[c]
+                if indices not in cache:
+                    cache[indices] = cell_stats([row for i in indices for row in v[i]])
+                draw = cache[indices]
+            else:
+                draw = cell_stats([row for cluster in rng.choices(v,k=len(v)) for row in cluster])
             undefined[c] += draw[0] is None
             cells.append(draw)
         samples.append(combine(cells))
@@ -132,8 +145,8 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
     forward=compare(data,"E",draws,"Q-grid",denominator="P")
     reverse=compare(data,"Q-grid",draws,"E",denominator="P")
     band=forward["reduction_interval"]
-    equivalent=bool(band and band[0]>=-.02 and band[1]<=.02 and all(
-        u<=limit for contrast in (forward,reverse) for u,limit in zip(contrast["upper"],PROFILE.harm_limits)))
+    equivalent=bool(band and band[0]>=Fraction(-1,50) and band[1]<=Fraction(1,50) and all(
+        u<=Fraction(str(limit)) for contrast in (forward,reverse) for u,limit in zip(contrast["upper"],PROFILE.harm_limits)))
     supported={}
     for m in ("matched","related","peer3","matched-next"):
         subset=[entry for entry in data if entry[2].metrics.get(m)]
@@ -142,6 +155,10 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
     family={m:compare(data,m,draws,family=True) for m in results}
     formal = True
     for m,values in results.items():
+        if phase=="confirm":
+            values["descriptive_status"] = values["gate_status"]
+            values.update(gate_reached=False,gate_status="awaiting_joint_sequence",pass_gates=False)
+            continue
         values["gate_reached"]=formal
         if not formal:
             values.update(gate_status="not_reached",pass_gates=False)
@@ -178,12 +195,12 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
     used=sum(r.used for r in losses)
     # Conditional normal approximation using 95% width and 80% power for detectability.
     mde=(1.96+.84)*(ci[1]-ci[0])/(2*1.96) if ci else None
-    percent=lambda x: "undefined" if x is None else format(x,".3%")
+    percent=lambda x: "undefined" if x is None else format(float(x),".3%")
     section_methods = sorted(set.intersection(*(set(r.result) for r in losses)))
     sections=[
       ("Methods scored (k=1)", ", ".join(section_methods)),
       ("Eligibility",f"week-2/3 dispositions {dict(Counter((t,status) for c,i,t,status,_,_ in cover))}; {len(data)} paired at day 28"),
-      ("Matured exposure",f"{observed:.3f} instance-hours, {used:.5f} normalized CPU-hours; {sum(r.actual.running for r in losses)-observed:.3f} h running without accepted samples"),
+      ("Matured exposure",f"{observed:.3f} instance-hours, {used:.5f} {PROFILE.unit}-hours; {sum(r.actual.running for r in losses)-observed:.3f} h running without accepted samples"),
       ("Close-time sensitivity (k=1)",f"{len(close_data)} jobs; {excluded} µs excluded; E/P reduction {percent(common['close_time_only']['comparisons']['P']['point'][0])}"),
       ("Input audit", "Counts and microseconds by cell, week and collection in diagnostics.json"
        if input_audit is not None else "Input population audit unavailable for this in-memory report"),
@@ -205,7 +222,7 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
         development=development,variants=variants,secondary=secondary,supported=supported,
         family_bootstrap=family,input_audit=input_audit,journals=journals,equivalence=dict(forward=forward,reverse=reverse,passes=equivalent),
         cell_exposure_share={c:sum(r.actual.exposure for cell,i,r in data if cell==c)/observed for c in cells},
-        environment=platform.python_version(),dose="7d lookback; eps .05; n0=2; gamma=.005"))
+        environment=platform.python_version(),dose=f"7d lookback; eps {float(PROFILE.eps):g}; n0=2; gamma={PROFILE.gamma:g}"))
     if not archived:
         with (out/"ledger.ndjson").open("w") as ledger:
             for t,c,i,r in records:
@@ -217,7 +234,7 @@ def transitions(values):
 
 
 def ledger_entry(cell, ident, rec, synth, phase):
-    return dict(issue=rec.metrics["issue"], label="SYNTHETIC — not evidence" if synth else f"Observed {phase} cohort",
+    return dict(resource=PROFILE.name, unit=PROFILE.unit, issue=rec.metrics["issue"], label="SYNTHETIC — not evidence" if synth else f"Observed {phase} cohort",
                 cell=cell, id=ident, disposition="closed" if rec.result else "attrition",
                 oracle=asdict(rec.result["O"]) if "O" in rec.result else None, policy=rec.policy, issued_scores={m:asdict(rec.result[m]) for m in rec.sched if m in rec.result},
                 close_time_scores={m:asdict(s) for m,s in rec.close_scores.items() if m!="O"},

@@ -103,13 +103,13 @@ class FunnelTest(unittest.TestCase):
             fixture = f"""
                 COPY (SELECT id AS collection_id, (id=3)::INT AS collection_type,
                        0::BIGINT AS time, 3 AS type, 0 AS instance_index,
-                       7 AS machine_id, (id<>1)::INT AS request_cpus, NULL::INT AS missing_type,
+                       7 AS machine_id, (id<>1)::INT AS request_cpus,1 request_memory, NULL::INT AS missing_type,
                        CASE WHEN id=4 THEN 3 ELSE 0 END AS alloc_collection_id
                       FROM range(1,5) r(id)
-                      UNION ALL SELECT 2,0,day_start(14)+1,7,0,7,NULL,NULL,0)
+                      UNION ALL SELECT 2,0,day_start(14)+1,7,0,7,NULL,NULL,NULL,0)
                 TO '{src}/instance_events/instances.parquet';
                 COPY (SELECT 6 collection_id,0 collection_type,t AS time,k AS type,
-                      0 instance_index,7 machine_id,1 request_cpus,NULL::INT missing_type,
+                      0 instance_index,7 machine_id,1 request_cpus,1 request_memory,NULL::INT missing_type,
                       0 alloc_collection_id FROM (VALUES (0,3),(day_start(10),6)) v(t,k))
                 TO '{src}/instance_events_recovered/instances.parquet';
                 COPY (SELECT id AS collection_id, (id=3)::INT AS collection_type,
@@ -133,25 +133,41 @@ class FunnelTest(unittest.TestCase):
                 (work/"manifest.tsv").write_text(
                     "a\tinstance_events\tinstances.parquet.gz\tfixture\t100\t5\n"
                     "a\tinstance_events_recovered\tinstances.parquet.gz\tfixture\t100\t2\n")
+                extra = src/"instance_events/different.parquet"
+                runner.execute(f"""COPY (SELECT id collection_id,0 collection_type,0::BIGINT AS time,
+                    3 AS type,idx instance_index,7 machine_id,cpu request_cpus,mem request_memory,
+                    NULL::INT missing_type,0 alloc_collection_id
+                    FROM (VALUES (21,0,1,1),(21,1,2,1),(22,0,1,1),(22,1,1,2),
+                                 (23,0,1,1),(23,0,1,2)) v(id,idx,cpu,mem)) TO '{extra}';
+                    COPY (FROM '{extra}' WHERE false) TO '{src}/instance_events_recovered/different.parquet';""",
+                    ":memory:",work,"a")
+                with (work/"manifest.tsv").open("a") as ledger:
+                    ledger.write("a\tinstance_events\tdifferent.parquet.gz\tfixture\t100\t6\n"
+                                 "a\tinstance_events_recovered\tdifferent.parquet.gz\tfixture\t100\t0\n")
                 runner.process("a", work, work / "out")
-            with (work / "out/funnel.csv").open() as f:
+                for resource, expected in (("cpu",[22,23]),("memory",[21])):
+                    selected = work/"out"/resource/"candidates.parquet"
+                    self.assertEqual([int(r["collection_id"]) for r in self.query(
+                        f"FROM '{selected}' WHERE collection_id>20 ORDER BY 1")],expected)
+            with (work / "out/cpu/funnel.csv").open() as f:
                 stages = {r["stage"]: r["count"] for r in csv.DictReader(f)}
             self.assertEqual(float(stages["collection_type_1"]), 1)
-            self.assertEqual(float(stages["proxy_day7_issuable"]), 3)
-            self.assertEqual(float(stages["proxy_download_candidates"]), 3)
+            self.assertEqual(float(stages["proxy_day7_issuable"]), 5)
+            self.assertEqual(float(stages["proxy_download_candidates"]), 5)
             self.assertEqual(float(stages["day7_zero_request_tasks"]), 1)
             self.assertEqual(float(stages["day14_zero_request_tasks"]), 1)
-            self.assertEqual(float(stages["candidate_instance_events_rows"]), 5)
+            self.assertEqual(float(stages["candidate_instance_events_rows"]), 9)
             self.assertEqual(float(stages["proxy_day21_priority_116_119"]), 2)
             self.assertEqual(float(stages["proxy_day21_vertical_1"]), 2)
             # Distinct names, connected only through their absent parent.
             self.assertEqual(float(stages["proxy_day21_independent_known_families"]), 1)
             self.assertEqual(float(stages["proxy_day21_related_supported"]), 0)
             self.assertEqual(float(stages["proxy_day21_unrelated_supported"]), 0)
-            self.assertEqual(float(stages["proxy_eligible_days7_28"]), 1)
+            self.assertEqual(float(stages["proxy_eligible_days7_28"]), 3)
             self.assertEqual(stages["observed_cpu_unit_hours_week_0"], "")
-            with (work/"out/candidate-exposure.csv").open() as f:
+            with (work/"out/cpu/candidate-exposure.csv").open() as f:
                 self.assertEqual(len(list(csv.DictReader(f))),4)
             candidates = work / "out/candidates.parquet"
             self.assertEqual(self.query(f"SELECT * FROM '{candidates}' ORDER BY 1;"),
-                             [{"collection_id":"1"}, {"collection_id":"2"}, {"collection_id":"6"}])
+                             [{"collection_id":"1"}, {"collection_id":"2"}, {"collection_id":"6"},
+                              {"collection_id":"21"},{"collection_id":"22"},{"collection_id":"23"}])

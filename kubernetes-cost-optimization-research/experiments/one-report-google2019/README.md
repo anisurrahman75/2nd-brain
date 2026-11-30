@@ -1,6 +1,6 @@
 # One closed report on Google 2019
 
-After one week, does a workload benefit more from its own forecast errors than from the errors of equally recent, similar workloads? The [plan](../../research/design/paper-algorithm-plan.md) separates fewer reserved CPU units from a material increase in shortfalls. All outputs here use normalized CPU. Policy comparisons have run only on generated data.
+After one week, does a workload benefit more from its own forecast errors than from the errors of equally recent, similar workloads? The [plan](../../research/design/paper-algorithm-plan.md) separates fewer reserved CPU units from a material increase in shortfalls. The replay selects normalized CPU or normalized memory per process. Policy comparisons have run only on generated data.
 
 ## Quick start
 
@@ -18,16 +18,17 @@ From the experiment directory, `./synthetic.py` writes generated NDJSON. Use `ru
 Run each command from this directory. The full audit requires the downloader’s `done instance_usage` line for the cell, an independent source listing, matching event manifests and verified usage receipts, reconciled join cardinality and exposure, and coverage at most 100% for every instance-day.
 
 ```bash
-python3 -B protocol.py full-audit a
-python3 -B protocol.py pilot a
-python3 -B protocol.py precision
-python3 -B protocol.py freeze
+for resource in cpu memory; do
+  ONE_REPORT_RESOURCE="$resource" python3 -B protocol.py full-audit a
+  ONE_REPORT_RESOURCE="$resource" python3 -B protocol.py pilot a
+done
+python3 -B protocol.py freeze --approved-design-sha256 "$APPROVED_MEMORY_DESIGN_SHA256"
 python3 -B protocol.py confirm
 ```
 
-The audit publishes `results/extraction-audit-a/` and retains its hashed replay snapshot under `../../.state/`. `proxy-check.csv` reconciles all four weekly running-time denominators against the regenerated funnel’s `candidate-exposure.csv`. `matured-check.csv` compares the scoring reader with accepted audit pieces for each instance-week. The pilot verifies the snapshot, trains on even IDs and evaluates odd IDs in a. It writes outcomes, paired dispersion and `precision.md` under `results/pilot-a/`. The precision command prints the table again. Counts for d–h are event-based upper bounds on paired jobs. Collection dispersion from one pilot week cannot measure week-wide shocks.
+The audit publishes `results/<resource>/extraction-audit-a/` and retains its hashed replay snapshot under `../../.state/`. `proxy-check.csv` reconciles all four weekly running-time denominators against the regenerated funnel’s `candidate-exposure.csv`. `matured-check.csv` compares the scoring reader with accepted audit pieces for each instance-week. The pilot verifies the snapshot, trains on even IDs and evaluates odd IDs in a. It writes outcomes, paired dispersion and `precision.md` under `results/<resource>/pilot-a/`. The precision command prints the table again. Counts for d–h are event-based upper bounds on paired jobs. Collection dispersion from one pilot week cannot measure week-wide shocks.
 
-Review the pilot and the [first-cell checklist](first-cell-checklist.md) before invoking freeze. The primary cohort uses only usage with zero alloc ID, as the plan specifies; alloc members are a separate sensitivity stratum. The dated `results/protocol-freeze.json` includes the register, cohort text, SQL, source hashes, Git HEAD and dirty flag, pilot input manifest digest, and cell assignment. Publication is exclusive. The freeze revalidates the passed audit and the pilot’s generating plan, source files, ledger, journals, summary and precision artifacts. It recomputes dispersion from the bound ledger and pins the pilot manifest rows and downloader manifest prefix. Later cells can append rows. Run `full-audit CELL` after each b–h download completes. Confirmation verifies the freeze and each cell’s audit before scoring, uses b–c for development, and publishes `results/confirmation/`. Each workflow publishes to a fresh destination.
+Review both pilots, the memory design and the [first-cell checklist](first-cell-checklist.md) before invoking freeze. The primary cohort uses only usage with zero alloc ID, as the plan specifies; alloc members are a separate sensitivity stratum. The dated `results/protocol-freeze.json` includes the register, cohort text, SQL, source hashes, Git HEAD and dirty flag, pilot input manifest digest, and cell assignment. Publication is exclusive. The freeze revalidates the passed audit and the pilot’s generating plan, source files, ledger, journals, summary and precision artifacts. It recomputes dispersion from the bound ledger and pins the pilot manifest rows and downloader manifest prefix. Later cells can append rows. Run `full-audit CELL` for both resources after each b–h download completes. Confirmation verifies the freeze and each cell’s audit before scoring, uses b–c for development, and publishes `results/confirmation/`. The central decisions are in `results/confirmation/decisions.json`, bound to both resource summaries. Each workflow publishes to a fresh destination.
 
 ## Confirmation inputs, diagnostics and sensitivity runs
 
@@ -61,7 +62,7 @@ Size the local scratch volume for the indexed input and output together. Peak RA
 
 ## Offline eligibility funnel
 
-Run `python3 experiments/one-report-google2019/sql/duckdb/run.py a` from the project root. Omit the cell letters to process a–h sequentially. The runner uses the local DuckDB v1.2.2 CLI, six threads, a 12 GB limit and scratch space under `.state/funnel-local/`. Each [cell directory](results/funnel-local/) contains counts and shares in `funnel.csv`, input and code digests, and `candidates.parquet` for filtering usage by job ID within that cell. Candidates include day-14 issues in all cells and day-7 issues in pilot cell a and development cells b and c. Funnel and extraction read both base and recovered event shards after the recovery log ends in `recover exit=0` and the recovered inventory reconciles. Save the previous candidate file before regenerating it for incremental usage downloads.
+Run `python3 experiments/one-report-google2019/sql/duckdb/run.py a` from the project root. Omit the cell letters to process a–h sequentially. The runner uses the local DuckDB v1.2.2 CLI, six threads, a 12 GB limit and scratch space under `.state/funnel-local/`. Each [cell directory](results/funnel-local/) contains a union `candidates.parquet` for downloading usage, a generation binding, and separate CPU and memory directories with membership, counts and weekly exposure. Candidates include day-14 issues in all cells and day-7 issues in pilot cell a and development cells b and c. Funnel and extraction read both base and recovered event shards after the recovery log ends in `recover exit=0` and the recovered inventory reconciles. Preserve old generations separately. Generate into a fresh cell directory and fetch usage with the new union. Before observed use, regenerate the v3 droplist and verify legacy event projections against checksum-verified source using the staged downloader after maintainer adoption. The pilot needs independent event listings for d–h to validate planning counts.
 
 Days are right-open 24-hour blocks from 600 s (2019-05-01 07:00 UTC). Each cell records its IANA zone and local origin. Time-zero events initialize state. Collection spans use finite, positive event times. Alloc sets count separately. Exposure and active requests use retained job tasks with explicit zero alloc ID. Event-flag shares cover retained job events through day 28. Requests take effect at submit, schedule or pending/running update, reset on restart submit, and include updates exactly at issue. Zero-request tasks count separately. Flags 1, 4 and 5 and conflicting ties invalidate state, flag 3 invalidates the request, and flag 2 marks upper-bound terminal times.
 
@@ -79,7 +80,7 @@ python3 -B run.py --local-extraction ../../.state/cell-a-snapshot --input-smoke 
   --smoke-collection 104019651467 --out ../../.state/cell-a-smoke
 ```
 
-The extraction combines base and supplemental usage shards. Its inventory retains null-end windows in the source audit and excludes them from the time-indexed replay count. Whole replay windows carry their multiplicities and matured dispositions. A tied top-level and child allocation leaves issue state unknown. `pieces/*.parquet` holds their effective requests and microsecond weights split at event and day boundaries. Null requests preserve unknown exposure and zero requests form a separate stratum. Canonical instance transitions supply the same as-of state at issue. Collection metadata includes noncandidate relatives for family linking. DuckDB uses six threads, a 12 GB memory limit and scratch under `.state/`. The smoke command loads the three record kinds through the replay spool and reconstructs four weeks. [Partial cell-a audit](results/extraction-audit-a-partial/README.md)
+Complete extraction consumes the verified base usage inventory and rejects legacy usage supplements. The resource-specific membership filters that inventory. Its inventory retains null-end windows in the source audit and excludes them from the time-indexed replay count. Whole replay windows carry their multiplicities and matured dispositions. A tied top-level and child allocation leaves issue state unknown. `pieces/*.parquet` holds their effective requests and microsecond weights split at event and day boundaries. Null requests preserve unknown exposure and zero requests form a separate stratum. Canonical instance transitions supply the same as-of state at issue. Collection metadata includes noncandidate relatives for family linking. DuckDB uses six threads, a 12 GB memory limit and scratch under `.state/`. The smoke command loads the three record kinds through the replay spool and reconstructs four weeks. [Partial cell-a audit](results/extraction-audit-a-partial/README.md)
 
 ## Before BigQuery
 

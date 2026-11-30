@@ -531,7 +531,7 @@ class Review(unittest.TestCase):
         altered=[]
         for t,c,i,r in records:
             scores=dict(r.result)
-            scores["P"]=replace(scores["P"],r=0)
+            scores["P"]=replace(scores["P"],r=0,reservation_us="0")
             altered.append((t,c,i,replace(r,result=scores)))
         with TemporaryDirectory() as tmp:
             report(Path(tmp),policy,altered,cover,12,True,'fixture','pilot')

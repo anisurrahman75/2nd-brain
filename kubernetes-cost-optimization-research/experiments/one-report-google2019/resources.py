@@ -6,7 +6,9 @@ extraction projects that resource's usage and request into the shared `cpu` and
 resources; `cpu` there means "the replayed resource's value". snapshot.json records the
 resource and run.py refuses an extraction made for a different one.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import cached_property
+from math import isfinite
 from decimal import Decimal
 from fractions import Fraction
 import os
@@ -29,13 +31,28 @@ class Profile:
     min_reduction: float
     harm_limits: tuple
 
+    n0: float = 2
+    eta: float = 1
+
+    @property
+    def exposure_metric(self):
+        return "cpu" if self.name=="cpu" else "peak_memory"
+
+    @property
+    def population_integral(self):
+        return "cpu_us" if self.name=="cpu" else "peak_mem_us"
+
+    @property
+    def unit(self):
+        return "normalized_" + self.name
+
     def block(self, k):
         """Return (hours per request block, headroom multiplier) for the grid's second axis."""
         if self.name == "cpu":
             return 24 // k, Decimal(1)
         return 168, Decimal(str(k))
 
-    @property
+    @cached_property
     def grid(self):
         # Ties prefer the higher risk level, then the first second-axis value.
         return tuple((q, k) for q in reversed(self.taus) for k in self.second)
@@ -65,7 +82,41 @@ def active():
     name = os.environ.get("ONE_REPORT_RESOURCE", "cpu")
     if name not in PROFILES:
         raise ValueError(f"unknown ONE_REPORT_RESOURCE {name!r}; use one of {sorted(PROFILES)}")
+    if "PROFILE" in globals() and PROFILE.name != name:
+        raise ValueError("resource changed after import; start a fresh interpreter")
     return PROFILES[name]
 
 
 PROFILE = active()
+
+
+def development_profiles(configs):
+    allowed = {"taus", "second", "eps", "gamma", "n0", "eta"}
+    if not isinstance(configs, list) or not configs:
+        raise ValueError("expected a nonempty configuration list")
+    profiles = []
+    for config in configs:
+        if not isinstance(config, dict) or config.keys() - allowed:
+            raise ValueError(f"invalid policy configuration {config!r}")
+        values = config.copy()
+        for key, value in config.items():
+            axis = key in ("taus", "second")
+            items = value if axis else [value]
+            if not isinstance(items, list) or not items or any(
+                    type(x) not in (int, float) or not isfinite(x) for x in items):
+                raise ValueError(f"invalid numeric value for {key}")
+            if axis:
+                if len(set(items)) != len(items) or min(items) <= 0:
+                    raise ValueError(f"invalid {key} grid")
+                if key == "taus" and (items != sorted(items) or max(items) > 1):
+                    raise ValueError("taus must increase within (0,1]")
+                if key == "second" and PROFILE.name == "cpu" and any(
+                        type(k) != int or 24 % k for k in items):
+                    raise ValueError("CPU block counts must divide 24")
+                values[key] = tuple(items)
+            elif value < 0 or key == "eps" and value > 1:
+                raise ValueError(f"invalid {key}")
+            elif key in ("eps", "n0", "eta"):
+                values[key] = Fraction(str(value))
+        profiles.append(replace(PROFILE, **values))
+    return profiles

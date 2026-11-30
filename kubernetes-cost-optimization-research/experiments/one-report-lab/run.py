@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 METHODS = ("P", "Q-grid", "E")
 
 
-def select(path, cell, collection, issue, scale):
+def select(path, cell, collection, issue, scale, legacy_cpu_sha256=None):
     def milli(value):
         if not value.is_finite() or value <= 0:
             raise ValueError("this QoS-preserving lab requires positive CPU")
@@ -33,6 +33,11 @@ def select(path, cell, collection, issue, scale):
         row, = (r for line in f if (r := json.loads(line, parse_float=Decimal,
                                                     parse_int=int))["cell"] == cell
                 and str(r["id"]) == collection and r["issue"] == issue)
+    if 'resource' not in row and 'unit' not in row:
+        if hashlib.sha256(path.read_bytes()).hexdigest() != legacy_cpu_sha256:
+            raise ValueError("legacy CPU ledger requires its independently recorded SHA-256")
+    elif (row.get('resource'), row.get('unit')) != ('cpu', 'normalized_cpu'):
+        raise ValueError("CPU replay requires normalized CPU units")
     schedules = {}
     for method in METHODS:
         changes = row["issued"][method]
@@ -128,6 +133,7 @@ def digest(path):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--legacy-cpu-sha256", help="digest from the generating CPU run")
     p.add_argument("--ledger", type=Path, default=HERE.parent/"one-report-google2019/results/synthetic/ledger.ndjson")
     p.add_argument("--cell", default="a")
     p.add_argument("--collection", default="1")
@@ -146,7 +152,7 @@ def main():
             or args.cores_per_unit <= 0):
         p.error("invalid name, seconds-per-hour or scale")
     shape = rates(args.shape)
-    label, schedules = select(args.ledger, args.cell, args.collection, args.issue, args.cores_per_unit)
+    label, schedules = select(args.ledger, args.cell, args.collection, args.issue, args.cores_per_unit,args.legacy_cpu_sha256)
     hours = 1 if args.smoke else 168
     runs = order(args.reps, args.seed)
     if args.smoke:

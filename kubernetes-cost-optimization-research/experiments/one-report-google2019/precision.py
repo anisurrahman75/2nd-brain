@@ -6,6 +6,7 @@ from math import ceil, hypot, sqrt
 from statistics import NormalDist, mean, stdev
 
 from fractions import Fraction
+from resources import PROFILE
 from trace import HOUR, time_at
 
 ENDPOINTS = ("Capacity reduction", "Excess shortfall frequency",
@@ -17,6 +18,8 @@ def dispersion(ledger):
     with ledger.open() as stream:
         for line in stream:
             row = json.loads(line)
+            if row.get("resource",PROFILE.name)!=PROFILE.name or row.get("unit",PROFILE.unit)!=PROFILE.unit:
+                raise ValueError("pilot ledger resource differs")
             if row["cell"] != "a":
                 raise ValueError("dispersion requires the isolated pilot")
             if row["issue"] != time_at(3) or row["disposition"] != "closed":
@@ -29,14 +32,16 @@ def dispersion(ledger):
             observed = (Fraction(p["observed_us"],HOUR) if p.get("observed_us") is not None
                         else Fraction(str(p["time"])))
             excess = (10*volume(e)-11*volume(p))/10
-            values = ((p["r"] - e["r"], p["r"]), (e["hits"] - p["hits"], p["count"]),
+            def reserved(s):
+                return Fraction(s["reservation_us"])/HOUR if s.get("reservation_us") is not None else Fraction(str(s["r"]))
+            values = ((reserved(p) - reserved(e), reserved(p)), (e["hits"] - p["hits"], p["count"]),
                       (excess, observed), (e["changes"] - p["changes"], 1))
             pairs.append((-row["audit"]["prior_exposure"], row["id"], values))
     if not pairs:
         raise ValueError("no paired pilot closures at day 28")
     pairs.sort()
     trimmed = pairs[ceil(.1*len(pairs)):]
-    return dict(collections=len(pairs), endpoints=ratio_dispersion(pairs),
+    return dict(resource=PROFILE.name,unit=PROFILE.unit,collections=len(pairs), endpoints=ratio_dispersion(pairs),
                 trimmed_collections=len(trimmed), trimmed_endpoints=ratio_dispersion(trimmed))
 
 
@@ -52,10 +57,10 @@ def ratio_dispersion(pairs):
     return estimates
 
 
-def projection(pilot, funnels):
+def projection(pilot, funnels, resource=''):
     sizes = {}
     for cell in "defgh":
-        with (funnels/cell/"funnel.csv").open() as f:
+        with (funnels/cell/resource/"funnel.csv").open() as f:
             counts = [Decimal(row["count"]) for row in csv.DictReader(f)
                       if row["stage"] == "proxy_eligible_days7_28" and row["cell"] == cell]
         if len(counts)!=1 or counts[0]<=0 or counts[0]!=int(counts[0]):
@@ -74,14 +79,14 @@ def projection(pilot, funnels):
         sd = pilot["endpoints"][name]["sd"]
         capacity = index == 0
         factor = z(.975)+z(.8) if capacity else z(.95)
-        unit = (" pp", " pp", " CPU", " changes/week")[index]
+        unit = (" pp", " pp", f" {PROFILE.unit}", " changes/week")[index]
         def width(influence_sd, multiplier):
             if influence_sd is None or multiplier is None:
                 return "unavailable"
             return f"{factor*multiplier*influence_sd*(100 if index<2 else 1):.5g}{unit}"
         trimmed_sd = pilot["trimmed_endpoints"][name]["sd"]
         trimmed = width(trimmed_sd, trimmed_scale)
-        margin = ("5 pp", "1 pp", "0 CPU", "1 change/week")[index]
+        margin = (f"{100*PROFILE.min_reduction:g} pp", f"{100*PROFILE.harm_limits[0]:g} pp", f"0 {PROFILE.unit}", "1 change/week")[index]
         quantity = "80% power MDE" if capacity else "One-sided 95% half-width"
         table.append(f"| {name} | {quantity} | {width(sd, scale)} | {trimmed} | {width(sd, hypot(scale,.1))} | {margin} |")
     table += ["", "Normal approximation using pilot paired ratio influence SDs and equal cell weights. "

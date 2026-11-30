@@ -19,6 +19,9 @@ def summarize(rows, indices):
 
 
 def main():
+    from resources import active
+    if active().name != 'cpu':
+        raise ValueError('shrinkage study requires CPU')
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--config", choices=CONFIG, default="small")
     p.add_argument("--heterogeneity", type=float, default=1.)
@@ -47,7 +50,7 @@ def main():
     out.mkdir(exist_ok=True)
     sources = [study.HERE / n for n in ("study.py", "run.py")]
     sources.extend(study.REFERENCE / n for n in ("policies.py", "run.py", "stats.py", "trace.py", "resources.py"))
-    payload = dict(label="SYNTHETIC", config=vars(a), jobs_per_cohort=jobs, seeds=seeds,
+    payload = dict(resource=active().name,label="SYNTHETIC", config=vars(a), jobs_per_cohort=jobs, seeds=seeds,
                    bootstrap_draws=draws, bootstrap_seed=20261124, python=platform.python_version(),
                    source_sha256={str(f.relative_to(study.HERE.parent)): hashlib.sha256(f.read_bytes()).hexdigest()
                                   for f in sources}, heterogeneity_gain_difference=delta,

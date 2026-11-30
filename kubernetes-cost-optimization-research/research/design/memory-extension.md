@@ -12,7 +12,7 @@ The method is resource-agnostic, so memory reuses it unchanged:
 - the pooled-refresh and matched-unrelated freshness controls;
 - the cohort rules (alloc exclusion, left-censoring), the clock and cell split, the bootstrap, and the audit and freeze machinery.
 
-The CPU protocol is untouched. Every CPU constant is bit-identical, and the existing CPU suite still passes.
+The registered CPU cohort rule, forecasting, schedules, selector cost and thresholds retain their original definitions. Correcting the upstream lifecycle filter can restore CPU candidates. The capacity and frequency gates use exact arithmetic at inclusive boundaries. The CPU primary remains first. CPU personalization now also depends on the memory primary. Resource tags, input inventories and provenance change artifact bytes.
 
 ## 2. Data
 
@@ -38,13 +38,7 @@ Time: the source is 340–446 GB per cell at about 5.6 MB/s, so about 20 hours p
 
 Disk: the projected copy grows by roughly a third over CPU-only, so expect about 30–35 GB for cell a. Eight cells will not fit in the 86 GB that is free.
 
-**Approve the cell-by-cell plan:**
-1. Download a cell.
-2. Extract and audit it.
-3. Delete that cell's processed usage, keeping the extraction.
-4. Move on to the next cell.
-
-Also approve deleting cell a's CPU-only shards once its new download passes audit.
+**Maintainer decision pending.** The proposed delete-after-audit plan would break revalidation and lose inputs for the sensitivities. Keep the live inputs while using the current verifier. One option for the maintainer is to design a durable per-cell bundle containing both replay snapshots, per-resource population totals, source receipts, assigned memory, page cache and terminal events linked to original episodes. Verify the bundle against live inputs before publication, then demonstrate restoration, sensitivity reanalysis and the full audit-to-confirmation chain using offline verification before considering eviction. This option has no implementation or deletion authorization.
 
 ## 3. Why memory needs different settings
 
@@ -57,6 +51,16 @@ What the trace can and cannot show:
 - **Visible:** peak memory per 5-minute window against the request.
 - **Not visible:** an OOM caused by a lower request that was never issued.
 - **Hence:** like CPU, the replay measures shortfall exposure, not failures. A terminal FAIL or KILL soon after high peak usage gives a descriptive OOM proxy only.
+
+### Operational definitions for descriptive analyses
+
+For memory, V is **duration-weighted peak excess**. Charge each accepted window’s recorded peak above the issued request across every measured microsecond of the corresponding constant-request segment. For f, count each distinct observed instance-hour once and mark it hit if any overlapping window peak exceeds the applicable request. A straddler can mark both hours. The trace gives neither the time nor the duration of the peak within the window.
+
+For the terminal-event proxy, use one index window per running episode, the first accepted five-minute window with positive assigned memory and valid peak and assignment. Classify its peak as high when it reaches or exceeds the assignment in that same row. Link by cell, collection, instance index, machine and contiguous running episode. Count the episode once if its first terminal transition is FAIL (5) or KILL (7) within five minutes after the window end, including either endpoint. A recorded competing termination closes follow-up without a proxy event. Exclude episodes with ambiguous or missing transitions, an unknown terminal type, or follow-up cut short by the trace boundary or a data gap. Report eligible, excluded and event counts separately for high and below-threshold groups, the two event fractions per eligible episode, and their difference. FAIL and KILL have multiple causes. These rates describe association under the recorded assignment.
+
+For the cache sensitivity, pair the cache measurement with the peak from the same instance and source window. On windows with finite nonnegative peak and cache, replay max(0, peak − page cache) and compare with the unadjusted peak replay on the identical complete-case windows. Recompute coverage for both, and report missing/invalid windows, measured duration and unmatched jobs. Cache timing relative to the peak is unknown. The adjusted value is a descriptive approximation to non-cache use.
+
+For future systems validation, record an explicit bytes-per-normalized-unit calibration for the chosen node and scale both initial and issued requests with ceiling to whole bytes. Compare request-only with a fixed recorded memory limit against limit-equals-request. Record the starting limit and reject any schedule above the fixed limit in the first arm. Set memory resize policy to RestartContainer, keep CPU fixed, observe actual applied resources, and record rejected or deferred resizes. Count container restarts, OOMKilled terminations, cgroup memory.events oom/oom_kill deltas and pod evictions separately by pod UID and container generation. A replacement starts a new counter baseline. Systems validation requires this instrumentation and its own measured calibration.
 
 ## 4. Memory policy grid and scoring
 
@@ -96,7 +100,7 @@ The proposed order of tests leaves the CPU claim's error rate unchanged:
 2. Memory, E vs P: tested only if step 1 passes.
 3. Personalization, E vs pooled-refresh then E vs matched-other, for each resource that passed. CPU is tested before memory, and testing stops at the first failure.
 
-**Approve** this order, or the alternative: CPU and memory as co-primary claims at 97.5% each. The alternative changes the registered CPU intervals.
+The joint confirmation publishes the six decisions in this order. Any failure or inconclusive result gives every later contrast the status `not_reached`. Each resource retains its descriptive estimates and bounds.
 
 **Combined cost (descriptive).** Total cost = CPU capacity + ρ × memory capacity, where ρ is the price of one normalized memory unit-hour relative to one normalized CPU unit-hour. Borg units are normalized to the largest machine, so ρ cannot be read off a price list. Report ρ ∈ {0.25, 0.5, 1, 2}, with 0.5 as the headline (VERIFY against a public cloud price ratio and the trace's machine shapes). The combined figure is never a gate. **Approve** the ρ set and the headline value.
 
@@ -108,18 +112,13 @@ The proposed order of tests leaves the CPU claim's error rate unchanged:
 - `sql/duckdb/extract.py` projects the profile's request and usage columns into the shared `request_cpus`/`cpu` columns. `snapshot.json` records the resource, and the extraction hash includes `resources.py`.
 - `run.py` refuses an extraction made for another resource. The protocol's extraction hash includes `resources.py`, and the freeze already hashes every experiment script.
 - `data/google-clusterdata-2019/v3/usage_provenance.py` and its README project memory and drop the incremental mode.
-- **Tests:** `test_memory.py` (7 tests) and updated `test_usage_download.py` and `test_protocol.py`. The full suite passes: 72 tests.
+The funnel publishes CPU and memory membership, weekly running exposure and counts in separate resource directories, plus the union for downloading usage. Each complete extraction reads its verified usage inventory and its own membership. Run each audit and pilot in a fresh interpreter with `ONE_REPORT_RESOURCE=cpu` or `memory`. Both chains enter a single freeze. The central confirmation launches a fresh interpreter for each resource and publishes the ordered decisions alongside hashes of both summaries.
 
-**Still to do before the pilot:**
-1. Run `protocol.py` audit, pilot and freeze once per resource, and bind both resources' pilots into one freeze record.
-2. Add memory columns to the funnel diagnostics, such as memory exposure and eligible counts.
-3. Add the OOM-proxy and page-cache sensitivity analyses.
-4. Report the combined ρ cost.
-5. Map memory to the Kubernetes replay, using its resize policy and OOM counting.
+The labelled synthetic fixtures cover both resources. Offline verification on the uncommitted changes over `d5261a480041` passed **81 tests** with both `make test` and `python3 -B -m unittest` in the experiment directory. Both commands discover the same tests. The repository-level `make test` also passed those 81 tests, Go tests and vet, shell syntax and Python entry-point checks. Experiment Python/SQL source digest: `fc0bc14ab2879fd98c58a8ac37b53be093ff10057eb36b857438e55e5c801af0` (SHA-256 over sorted experiment-relative path, NUL and binary file SHA-256 for top-level Python and all Python/SQL under `sql/`). The observed pilot still requires maintainer approval. The OOM proxy, cache sensitivity, combined ρ cost and Kubernetes memory experiment remain future analyses.
 
 ## 7. Change entry for the plan (append when approved)
 
-> Pre-freeze change, 2026-11-30: memory becomes a confirmatory resource beside CPU. The CPU protocol is unchanged. Memory replays peak memory against `resource_request.memory` with τ ∈ {0.95, 0.99, 0.995, 1.0}, headroom h ∈ {1.0, 1.1, 1.2}, a single block per week, ε = 1%, and harm limits of 0.2 points, 1.10 V and 1 change. Memory is tested after the CPU primary in the fixed sequence of §8. The details are in [memory-extension.md](memory-extension.md).
+> Pre-freeze change, 2026-11-30: memory becomes a confirmatory resource beside CPU. The CPU grid and selector are unchanged, with corrected inclusive gate arithmetic. Memory replays peak memory against `resource_request.memory` with τ ∈ {0.95, 0.99, 0.995, 1.0}, headroom h ∈ {1.0, 1.1, 1.2}, a single block per week, ε = 1%, and harm limits of 0.2 points, 1.10 V and 1 change. Memory is tested after the CPU primary in the fixed sequence of §8. The details are in [memory-extension.md](memory-extension.md).
 
 The title must then name both resources. Options:
 - *History-Aware CPU and Memory Cost Optimization for Cloud Workloads*

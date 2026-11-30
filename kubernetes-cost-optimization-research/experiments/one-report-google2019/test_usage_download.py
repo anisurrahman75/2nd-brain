@@ -59,8 +59,8 @@ class UsageDownloadTest(unittest.TestCase):
             sql = f"""CREATE TABLE src AS SELECT 600000000::BIGINT + CASE WHEN i=3 THEN 86250000000 ELSE 0 END AS start_time,
                 start_time+300000000 AS end_time,
                 i collection_id,0 instance_index,1 machine_id,(i=3)::INT alloc_collection_id,
-                0 alloc_instance_index,0 collection_type,{{'cpus':i,'memory':i/10}} average_usage,
-                {{'cpus':i,'memory':i/5}} maximum_usage,{{'cpus':i,'memory':NULL}} random_sample_usage,
+                0 alloc_instance_index,0 collection_type,{{'cpus':i,'memory':CASE WHEN i<>1 THEN i/10 END}} average_usage,
+                {{'cpus':i,'memory':CASE WHEN i<>3 THEN i/5 END}} maximum_usage,{{'cpus':i,'memory':NULL}} random_sample_usage,
                 i/4 assigned_memory,i/100 page_cache_memory,1 sample_rate FROM range(1,4)t(i);
                 COPY src TO '{raw}' (FORMAT parquet);
                 COPY (SELECT 1 collection_id) TO '{old}';
@@ -107,8 +107,8 @@ class UsageDownloadTest(unittest.TestCase):
             self.assertEqual(query(f"SELECT avg_mem,max_mem,assigned_memory,page_cache_memory FROM '{base}/*.parquet' "
                                    "WHERE collection_id=2"),"0.2|0.4|0.5|0.02")
             self.assertEqual(query(f"SELECT sum(observed_us)::BIGINT,sum(cpu_us)::BIGINT,round(sum(mem_us)),round(sum(peak_mem_us)),"
-                                   f"sum(measured_mem_us)::BIGINT FROM '{base.parent}/usage_population/*.parquet'"),
-                             "900000000|1800000000|180000000.0|360000000.0|900000000")
+                                   f"sum(measured_peak_mem_us)::BIGINT,sum(measured_mean_mem_us)::BIGINT FROM '{base.parent}/usage_population/*.parquet'"),
+                             "900000000|1800000000|150000000.0|180000000.0|600000000|600000000")
             days = query(f"SELECT day,observed_us FROM '{base.parent}/usage_population/*.parquet' "
                          "WHERE allocation='child' ORDER BY day")
             self.assertEqual(days.splitlines(),["0|150000000","1|150000000"])
@@ -116,6 +116,12 @@ class UsageDownloadTest(unittest.TestCase):
             self.assertEqual(strata.splitlines(),["false|child|900000000","true|top_level|900000000"])
             subprocess.run(cmd,env=env,check=True)
             subprocess.run(verify,env=env,check=True)
+            extra = base.parent/"instance_usage_extra"
+            extra.mkdir()
+            orphan = extra/"old.parquet"
+            orphan.touch()
+            self.assertNotEqual(subprocess.run(verify,env=env,capture_output=True).returncode,0)
+            orphan.unlink()
             new.write_bytes(old.read_bytes())
             mismatch = subprocess.run(cmd,env=env,capture_output=True,text=True)
             self.assertNotEqual(mismatch.returncode,0)

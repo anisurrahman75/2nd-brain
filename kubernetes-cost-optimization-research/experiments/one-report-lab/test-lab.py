@@ -63,7 +63,8 @@ class LabTest(unittest.TestCase):
 
     def test_schedule_and_blocks(self):
         label, schedules = select(HERE.parent/"one-report-google2019/results/synthetic/ledger.ndjson",
-                                  "a", "1", 1815000000000, Decimal("1.01"))
+                                  "a", "1", 1815000000000, Decimal("1.01"),
+                                  "a5fcad52c28103f6458266e6e893d6d273b95ab5dfc08409a7c3e375beab6568")
         self.assertIn("SYNTHETIC", label)
         self.assertEqual(len(schedules["E"]["hours"]), 168)
         self.assertEqual(schedules["P"]["hours"][0], 8)

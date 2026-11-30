@@ -2,6 +2,7 @@
 !experiments/
 !experiments/one-report-google2019/
 !experiments/one-report-google2019/policies.py
+!experiments/one-report-google2019/resources.py
 !experiments/one-report-google2019/trace.py
 !tools/
 !tools/weekly-rightsizer/

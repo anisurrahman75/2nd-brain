@@ -47,6 +47,8 @@ def listing(path, cell, table):
 
 def process(a):
     base = a.data/"processed"/a.cell
+    if any((base/"instance_usage_extra").glob("*.parquet")):
+        raise ValueError("obsolete usage supplement present")
     inventory = base/"source-inventory.tsv"
     expected = listing(a.inventory,a.cell,"instance_usage")
     if not expected:
@@ -110,7 +112,8 @@ def process(a):
                         sum(duration)::DECIMAL(38,0) observed_us,
                         (sum(duration) FILTER (WHERE isfinite(avg_cpu) AND avg_cpu>=0))::DECIMAL(38,0) measured_cpu_us,
                         sum(avg_cpu::DOUBLE*duration) FILTER (WHERE isfinite(avg_cpu) AND avg_cpu>=0) cpu_us,
-                        (sum(duration) FILTER (WHERE isfinite(max_mem) AND max_mem>=0))::DECIMAL(38,0) measured_mem_us,
+                        (sum(duration) FILTER (WHERE isfinite(max_mem) AND max_mem>=0))::DECIMAL(38,0) measured_peak_mem_us,
+                        (sum(duration) FILTER (WHERE isfinite(avg_mem) AND avg_mem>=0))::DECIMAL(38,0) measured_mean_mem_us,
                         sum(avg_mem::DOUBLE*duration) FILTER (WHERE isfinite(avg_mem) AND avg_mem>=0) mem_us,
                         sum(max_mem::DOUBLE*duration) FILTER (WHERE isfinite(max_mem) AND max_mem>=0) peak_mem_us
                     FROM pieces GROUP BY ALL)
@@ -130,7 +133,7 @@ def process(a):
             f.write(a.inventory.read_bytes())
         Path(f.name).replace(inventory)
 
-    return receipts.hexdigest()
+    return dict(sha256=receipts.hexdigest(),shards=sorted(names))
 
 
 def main():
@@ -142,6 +145,7 @@ def main():
     parser.add_argument("--old-candidates",type=Path,help=argparse.SUPPRESS)
     parser.add_argument("--data",type=Path,default=HERE)
     parser.add_argument("--bucket")
+    parser.add_argument("--json",action="store_true",help="return digest and verified shard inventory")
     a = parser.parse_args()
     if a.old_candidates:
         parser.error("--old-candidates is withdrawn: legacy shards are CPU-only and cannot carry memory. "
@@ -166,7 +170,8 @@ def main():
                 if digest(source).digest()!=digest(a.candidates).digest():
                     raise ValueError("candidate list changed during download")
         else:
-            print(process(a))
+            verified = process(a)
+            print(json.dumps(verified) if a.json else verified["sha256"])
     finally:
         os.close(fd)
     if a.command=="fetch":

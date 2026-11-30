@@ -27,7 +27,11 @@ def quote(value):
 
 
 def shards_for(base, table):
-    supplement = {"instance_events": "_recovered", "instance_usage": "_extra"}[table]
+    if table == "instance_usage":
+        if any((base/"instance_usage_extra").glob("*.parquet")):
+            raise ValueError("obsolete usage supplement present")
+        return sorted((base/table).glob("*.parquet"))
+    supplement = "_recovered"
     return sorted(p for suffix in ("", supplement)
                   for p in (base/(table + suffix)).glob("*.parquet"))
 
@@ -80,7 +84,7 @@ def execute(sql, db, work, cell):
                           text=True, stdout=subprocess.PIPE, check=True).stdout.strip()
 
 
-def partition(cell, work, run):
+def partition(cell, work, run, request_column):
     # Close all Parquet writers between batches. A single cell can have
     # thousands of shards and v1.2.2 retains writer buffers outside its limit.
     shards = shards_for(DATA/"processed"/cell, "instance_events")
@@ -89,7 +93,7 @@ def partition(cell, work, run):
         directory = work / "parts" / str(i)
         directory.mkdir(parents=True)
         run(f"SET VARIABLE instances=[{files}];\n"
-            + sql_file("partition.sql").replace("'__BUCKETS__'", quote(directory)))
+            + sql_file("partition.sql").replace("__REQUEST_COLUMN__",request_column).replace("'__BUCKETS__'", quote(directory)))
 
 
 def reduce_parts(cell, work, out):
@@ -122,7 +126,7 @@ def file_sha256(path):
     return h.hexdigest()
 
 
-def candidate_binding(cell,candidates):
+def funnel_inputs(cell):
     sources = hashlib.sha256()
     for source in sorted(HERE/name for name in ("run.py","clock.sql","partition.sql","setup.sql","segments.sql",
                                                 "bucket.sql","families.sql","improve.sql","results.sql")):
@@ -140,8 +144,17 @@ def candidate_binding(cell,candidates):
               for table in ("collection_events","instance_events","instance_events_recovered")
               for p in sorted((base/table).glob("*.parquet"))}
     preprocessing = {name:file_sha256(DATA/name) for name in ("fetch.sh","droplist.sh")}
-    return dict(cell=cell, event_shards=events, preprocessing=preprocessing, exposure=file_sha256(candidates.with_name("candidate-exposure.csv")), candidates=hashlib.sha256(candidates.read_bytes()).hexdigest(),
-                sources=sources.hexdigest(), event_manifest=manifest.hexdigest(), filters=filters)
+    return dict(cell=cell,event_shards=events,preprocessing=preprocessing,
+                sources=sources.hexdigest(),event_manifest=manifest.hexdigest(),filters=filters)
+
+
+def candidate_binding(cell,candidates):
+    directory = candidates.parent
+    outputs = {str(p.relative_to(directory)): file_sha256(p)
+               for resource in ("cpu","memory")
+               for name in ("candidates.parquet","candidate-exposure.csv","funnel.csv")
+               for p in [directory/resource/name]}
+    return dict(**funnel_inputs(cell),outputs=outputs,candidates=file_sha256(candidates))
 
 
 def finish_cell(cell, work, out, run):
@@ -168,22 +181,33 @@ def finish_cell(cell, work, out, run):
         SELECT w,sum(running_us) us FROM exposure SEMI JOIN read_parquet({quote(candidates)}) USING(collection_id) GROUP BY w
         ) SELECT weeks.w,coalesce(us,0) us FROM weeks LEFT JOIN totals USING(w) ORDER BY w)
         TO {quote(exposure)} (FORMAT csv,HEADER);""")
-    binding = candidate_binding(cell,candidates)
-    exposure.replace(out/exposure.name)
-    (out/"candidate-binding.json").write_text(json.dumps(binding,sort_keys=True)+"\n")
-    (out / "provenance.txt").write_text(f"cell={cell}\nzone={ZONES[cell]}\nlocal_origin={local}\n"
-        f"duckdb={run('SELECT version();')}\nsource_sha256={binding['sources']}\n"
-        f"sorted_source_manifest_rows_sha256={binding['event_manifest']}\n")
-    funnel.replace(out / funnel.name)
-    candidates.replace(out / candidates.name)
-    print(f"{cell} complete, {n} download candidates", flush=True)
+    for source in (exposure, funnel, candidates):
+        source.replace(out/source.name)
+    (out/"provenance.txt").write_text(f"cell={cell}\nlocal_origin={local}\n")
 
 
 def process(cell, work, out):
     require_recovery(DATA,cell,ROOT/".state/gcd2019-recover.log")
     print(f"{cell} partitioning instance histories", flush=True)
-    partition(cell, work, lambda sql: execute(sql, work / "state.db", work, cell))
-    reduce_parts(cell, work, out)
+    out.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        inputs = funnel_inputs(cell)
+        stage = Path(tmp)/"generation"
+        for resource in ("cpu","memory"):
+            scratch = work/resource
+            scratch.mkdir()
+            request_column = {"cpu":"request_cpus","memory":"request_memory"}[resource]
+            partition(cell,scratch,lambda sql: execute(sql,scratch/"state.db",scratch,cell),request_column)
+            reduce_parts(cell,scratch,stage/resource)
+        paths = [stage/r/"candidates.parquet" for r in ("cpu","memory")]
+        union = stage/"candidates.parquet"
+        execute(f"COPY (SELECT DISTINCT collection_id FROM read_parquet([{','.join(map(quote,paths))}]) "
+                f"ORDER BY collection_id) TO {quote(union)}",":memory:",work,cell)
+        binding = candidate_binding(cell,union)
+        if any(binding[k]!=v for k,v in inputs.items()):
+            raise ValueError("funnel inputs changed during generation")
+        (stage/"candidate-binding.json").write_text(json.dumps(binding,sort_keys=True))
+        stage.rename(out)  # Publish only a complete generation, to a fresh destination.
 
 
 def main():

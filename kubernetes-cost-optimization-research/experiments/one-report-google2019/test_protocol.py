@@ -56,6 +56,7 @@ class ProtocolTest(unittest.TestCase):
             plan = Path("research/design/paper-algorithm-plan.md")
             (root/plan.parent).mkdir(parents=True)
             shutil.copy(EXPERIMENT.parents[1]/plan,root/plan)
+            shutil.copy(EXPERIMENT.parents[1]/plan.with_name("memory-extension.md"),root/plan.parent)
             results = exp/"results"
             state = root/".state"
             state.mkdir()
@@ -65,8 +66,8 @@ class ProtocolTest(unittest.TestCase):
             env = dict(os.environ,DUCKDB=str(CLI),GIT_DIR=git,
                        GIT_WORK_TREE=subprocess.check_output(["git","rev-parse","--show-toplevel"],
                                                             cwd=EXPERIMENT,text=True).strip())
-            def cmd(*args, error=None):
-                result = subprocess.run([sys.executable,"-B","protocol.py",*args],cwd=exp,env=env,
+            def cmd(*args, error=None, resource="cpu"):
+                result = subprocess.run([sys.executable,"-B","protocol.py",*args],cwd=exp,env=dict(env,ONE_REPORT_RESOURCE=resource),
                                         capture_output=True,text=True)
                 if error:
                     self.assertNotEqual(result.returncode,0)
@@ -93,7 +94,7 @@ class ProtocolTest(unittest.TestCase):
                     1 machine_id, .25+i*.01 avg_cpu, 1 sample_rate, start_time+300000000 end_time
                     FROM starts""",
                     "instance_events": """SELECT collection_id,0 instance_index,0 collection_type,
-                    0 alloc_collection_id, 1 machine_id, NULL::INT missing_type,.5 request_cpus,
+                    0 alloc_collection_id, 1 machine_id, NULL::INT missing_type,.5 request_cpus,.4 request_memory,
                     start_time+k*300000000 AS time, 3+k AS type FROM starts CROSS JOIN range(2) t(k)"""}
                 sql = [f"COPY (SELECT i collection_id FROM range(1,4) t(i)) TO '{funnel}/candidates.parquet'",
                        """CREATE TABLE starts AS SELECT i,i collection_id,600000000+d*86400000000 start_time
@@ -109,7 +110,7 @@ class ProtocolTest(unittest.TestCase):
                 projected = base/"instance_usage/s.parquet"
                 subprocess.run([CLI,"-c",f"""COPY (SELECT * EXCLUDE(avg_cpu),
                     0 alloc_instance_index,{{'cpus':avg_cpu,'memory':avg_cpu/2}} average_usage,
-                    {{'cpus':avg_cpu,'memory':avg_cpu}} maximum_usage,
+                    {{'cpus':avg_cpu,'memory':avg_cpu*2}} maximum_usage,
                     {{'cpus':avg_cpu,'memory':NULL::DOUBLE}} random_sample_usage,
                     avg_cpu assigned_memory,0.0 page_cache_memory FROM '{projected}'
                     UNION ALL BY NAME SELECT 8 collection_id,0 collection_type,0 alloc_collection_id,
@@ -126,6 +127,11 @@ class ProtocolTest(unittest.TestCase):
             with (data/"manifest.tsv").open("w") as f:
                 csv.writer(f,delimiter="\t").writerows(manifest)
             for cell,path in listings.items():
+                folder = results/"funnel-local"/cell
+                for resource in ("cpu","memory"):
+                    (folder/resource).mkdir()
+                    for name in ("funnel.csv","candidate-exposure.csv","candidates.parquet"):
+                        shutil.copy(folder/name,folder/resource/name)
                 subprocess.run([sys.executable,"-B","-c",
                     "import json,sys;from sql.duckdb.run import candidate_binding,EXPERIMENT;"
                     "c=sys.argv[1];p=EXPERIMENT/'results/funnel-local'/c/'candidates.parquet';"
@@ -148,7 +154,7 @@ class ProtocolTest(unittest.TestCase):
             sql_path.write_text(original.replace("-- Every source window",
                 "INSERT INTO checked SELECT * FROM checked;\n-- Every source window"))
             cmd("full-audit","a",error="unexplained many-to-many")
-            self.assertFalse((results/"extraction-audit-a").exists())
+            self.assertFalse((results/"cpu"/"extraction-audit-a").exists())
             sql_path.write_text(original.replace(" AS proxy_us", "*0 AS proxy_us"))
             cmd("full-audit","a",error="coverage exceeds 100%")
             sql_path.write_text(original)
@@ -174,9 +180,9 @@ class ProtocolTest(unittest.TestCase):
             preprocessor.write_bytes(original_script)
             for cell in "abcdefgh":
                 cmd("full-audit",cell)
-            with (results/"extraction-audit-a/proxy-check.csv").open() as f:
+            with (results/"cpu"/"extraction-audit-a/proxy-check.csv").open() as f:
                 self.assertEqual([row["difference_us"] for row in csv.DictReader(f)],["0"]*4)
-            snapshots = [state/json.loads((results/f"extraction-audit-{c}/passed.json").read_text())["snapshot"]
+            snapshots = [state/json.loads((results/"cpu"/f"extraction-audit-{c}/passed.json").read_text())["snapshot"]
                          for c in "bcdefgh"]
             subprocess.run([sys.executable,"-B","run.py","--phase","confirm","--diagnostics-only",
                             "--local-extraction",*snapshots,"--out",state/"diag"],cwd=exp,env=env,check=True)
@@ -184,7 +190,7 @@ class ProtocolTest(unittest.TestCase):
             diag = json.loads((state/"diag/diagnostics.json").read_text())["d"]
             self.assertLess(diag["paired_cpu_share"],diag["candidate_paired_cpu_share"])
             self.assertAlmostEqual(diag["raw_population_cpu_hours"]-diag["total_cpu_hours"],9/12)
-            audit = results/"extraction-audit-a"
+            audit = results/"cpu"/"extraction-audit-a"
             snapshot = state/json.loads((audit/"passed.json").read_text())["snapshot"]
             (snapshot/"usage/extra.parquet").touch()
             cmd("pilot",error="audit hashes differ")
@@ -195,7 +201,7 @@ class ProtocolTest(unittest.TestCase):
             cmd("pilot",error="audit hashes differ")
             reader.write_bytes(original_reader)
             cmd("pilot")
-            pilot = results/"pilot-a"
+            pilot = results/"cpu"/"pilot-a"
             pilot_diag = json.loads((pilot/"diagnostics.json").read_text())["a"]
             self.assertAlmostEqual(pilot_diag["raw_population_cpu_hours"], pilot_diag["total_cpu_hours"])
             self.assertEqual(cmd("precision"),(pilot/"precision.md").read_text())
@@ -206,7 +212,33 @@ class ProtocolTest(unittest.TestCase):
                 path.write_bytes(before+b"\n")
                 cmd("freeze",error="pilot inputs")
                 path.write_bytes(before)
-            cmd("freeze")
+            cmd("freeze",error="pilot-input.json")
+            for cell in "abcdefgh":
+                cmd("full-audit",cell,resource="memory")
+            mem_audit = results/"memory/extraction-audit-a/passed.json"
+            original_pass = mem_audit.read_bytes()
+            shutil.copy(audit/"passed.json",mem_audit)
+            cmd("pilot",resource="memory",error="replays cpu, not memory")
+            mem_audit.write_bytes(original_pass)
+            cmd("pilot",resource="memory")
+            mem_diag = json.loads((results/"memory/pilot-a/diagnostics.json").read_text())["a"]
+            self.assertAlmostEqual(mem_diag["raw_population_peak_memory_hours"],
+                                   2*pilot_diag["raw_population_cpu_hours"])
+            self.assertAlmostEqual(mem_diag["paired_peak_memory_share"],pilot_diag["paired_cpu_share"])
+            self.assertIn("0.2 pp",(results/"memory/pilot-a/precision.md").read_text())
+            memory_input = results/"memory/pilot-a/pilot-input.json"
+            saved_input = memory_input.read_bytes()
+            shutil.copy(pilot/"pilot-input.json",memory_input)
+            cmd("freeze",error="pilot resource")
+            memory_input.write_bytes(saved_input)
+            stale = results/"funnel-local/d/memory/funnel.csv"
+            original = stale.read_text()
+            stale.write_text(original.replace(",3",",4"))
+            cmd("freeze",error="planning funnel")
+            stale.write_text(original)
+            cmd("freeze",error="maintainer-approved")
+            approved = hashlib.sha256((root/plan.with_name("memory-extension.md")).read_bytes()).hexdigest()
+            cmd("freeze","--approved-design-sha256",approved)
             record = (results/"protocol-freeze.json").read_bytes()
             cmd("freeze",error="FileExistsError")
             self.assertEqual(record,(results/"protocol-freeze.json").read_bytes())
@@ -224,12 +256,14 @@ class ProtocolTest(unittest.TestCase):
             with (data/"manifest.tsv").open("a") as f:
                 f.write("h\tmachine_events\tnew-shard.gz\tfixture\t1\t1\n")
             cmd("confirm")
-            summary = json.loads((results/"confirmation/summary.json").read_text())
+            summary = json.loads((results/"confirmation/cpu/summary.json").read_text())
+            joint = json.loads((results/"confirmation/decisions.json").read_text())
+            self.assertEqual([s for _,s in joint["sequence"]][1:],["not_reached"]*5)
             comparisons = summary["comparisons"]
             self.assertFalse(comparisons["P"]["pass_gates"])
-            self.assertEqual(comparisons["refresh"]["gate_status"],"not_reached")
+            self.assertEqual(comparisons["refresh"]["gate_status"],"awaiting_joint_sequence")
             self.assertIn("realized fits, controls, cells (five in confirmation), and week",
-                          (results/"confirmation/report.md").read_text())
+                          (results/"confirmation/cpu/report.md").read_text())
             self.assertEqual(summary["development"],dict(b=3,c=3))
             self.assertEqual(set(summary["comparisons"]["P"]["totals"]),set("defgh"))
             with (exp/"policies.py").open("a") as f:

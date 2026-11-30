@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# Stream ClusterData2019 parquet shards from the public GCS buckets, verify each
+# shard's MD5 against the bucket listing, keep only the columns the replay needs,
+# and delete the raw shard. Re-running skips finished shards.
+#
+# Usage: fetch.sh.next TABLE [CELLS] [JOBS]
+#   TABLE  collection_events | instance_events | machine_events | machine_attributes | instance_usage
+#   CELLS  default "a b c d e f g h"
+#   JOBS   parallel downloads, default 4
+set -euo pipefail
+
+TABLE=${1:?table}
+CELLS=${2:-a b c d e f g h}
+JOBS=${3:-4}
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
+DUCKDB=${DUCKDB:-$ROOT/.state/bin/duckdb}
+# Both the JSON listing API and shard URLs are relative to this origin.
+BUCKET_BASE=${BUCKET_BASE:-https://storage.googleapis.com}
+OUT=$HERE/processed
+# RECOVER=1 refetches only the collections that droplist.sh v1 wrongly dropped, into
+# processed/<cell>/<table>_recovered/ (instance_events only).
+SUFFIX=""
+if [[ ${RECOVER:-0} == 1 ]]; then
+  [[ $TABLE == instance_events ]] || { echo "RECOVER=1 supports instance_events only" >&2; exit 2; }
+  SUFFIX=_recovered
+fi
+# instance_usage keeps only the offline funnel's candidate collections for each cell.
+CANDIDATES=${CANDIDATES:-$ROOT/experiments/one-report-google2019/results/funnel-local}
+TMP=$HERE/raw/tmp
+mkdir -p "$OUT" "$TMP"
+
+case $TABLE in
+  instance_events)
+    COLS="time,type,collection_id,scheduling_class,missing_type,collection_type,priority,
+          alloc_collection_id,instance_index,machine_id,alloc_instance_index,
+          resource_request.cpus AS request_cpus,resource_request.memory AS request_memory" ;;
+  instance_usage)
+    COLS="start_time,end_time,collection_id,instance_index,machine_id,alloc_collection_id,
+          alloc_instance_index,collection_type,average_usage.cpus AS avg_cpu,
+          maximum_usage.cpus AS max_cpu,random_sample_usage.cpus AS sample_cpu,sample_rate" ;;
+  collection_events|machine_events|machine_attributes) COLS="*" ;;
+  *) echo "unknown table $TABLE" >&2; exit 2 ;;
+esac
+
+one() {  # cell name md5 size
+  set -euo pipefail
+  local cell=$1 name=$2 md5=$3 size=$4
+  local dest="$OUT/$cell/$TABLE$SUFFIX/${name%.parquet.gz}.parquet"
+  local raw="$TMP/$cell-$name" rows
+  exec 8>"$raw.lock" || return 1
+  flock -x 8 || return 1
+  mkdir -p "$(dirname "$dest")" || return 1
+  local where="" filter="" filter_hash="" recovery=""
+  local filtersnapshot="$raw.filter"
+  if [[ -n $SUFFIX ]]; then
+    local keep="$OUT/$cell/recovered_collections.parquet"
+    [[ -s $keep ]] || { echo "missing $keep: run droplist.sh $cell first" >&2; return 1; }
+    filter=$keep
+    where="WHERE collection_id IN (SELECT collection_id FROM read_parquet('$filtersnapshot'))"
+  elif [[ $TABLE == instance_usage ]]; then
+    local keep="$CANDIDATES/$cell/candidates.parquet"
+    [[ -s $keep ]] || { echo "missing $keep: run the offline funnel for $cell first" >&2; return 1; }
+    filter=$keep
+    where="WHERE collection_id IN (SELECT collection_id FROM read_parquet('$filtersnapshot'))"
+  elif [[ $TABLE == instance_* ]]; then
+    local drop="$OUT/$cell/short_collections.parquet"
+    [[ -s $drop ]] || { echo "missing $drop: run droplist.sh $cell first" >&2; return 1; }
+    filter=$drop
+    where="WHERE collection_id NOT IN (SELECT collection_id FROM read_parquet('$filtersnapshot'))"
+  fi
+  if [[ -n $filter ]]; then
+    cp "$filter" "$filtersnapshot" || return 1
+    filter_hash=$(sha256sum < "$filtersnapshot") || return 1
+  fi
+  local expected="SELECT $COLS FROM read_parquet('$raw') $where"
+  local actual="SELECT * FROM read_parquet('$dest')"
+  if [[ -z $SUFFIX && $TABLE == instance_events && -s $OUT/$cell/recovered_collections.parquet ]]; then
+    recovery="$OUT/$cell/instance_events_recovered/${dest##*/}"
+    [[ -s $recovery ]] || { echo "verify recovery shards first" >&2; return 1; }
+    actual+=" UNION ALL SELECT * FROM read_parquet('$recovery')"
+  fi
+  local receipt="$dest.receipt"
+  if [[ -s $receipt && -s $dest ]]; then
+    local saved current
+    saved=$(cat "$receipt") || return 1
+    current=$(receipt_text) || return 1
+    if [[ $saved == "$current" ]]; then
+      rows=$("$DUCKDB" -noheader -list -c "SELECT count(*) FROM read_parquet('$dest')") || return 1
+      [[ $rows =~ ^[0-9]+$ ]] || return 1
+      publish_row || return 1
+      rm -f "$raw" "$filtersnapshot" || return 1
+      return 0
+    fi
+  fi
+  for try in 1 2 3 4 5; do
+    if curl -sSf --retry 5 --retry-all-errors -o "$raw" "${BUCKET_BASE%/}/clusterdata_2019_$cell/$name" &&
+       [[ $(openssl dgst -md5 -binary "$raw" | base64) == "$md5" ]]; then break; fi
+    rm -f "$raw" || return 1
+    sleep $((try * 10)) || return 1
+  done
+  [[ -s $raw ]] || { echo "FAILED $cell $name" >&2; return 1; }
+  [[ $(stat -c%s "$raw") == "$size" ]] || return 1
+  if [[ ! -s $dest ]]; then
+    local generate="$expected"
+    if [[ -n $recovery ]]; then
+      generate+=" EXCEPT ALL SELECT * FROM read_parquet('$recovery')"
+    fi
+    "$DUCKDB" -batch -bail -c "COPY ($generate) TO '$dest.part' (FORMAT parquet, COMPRESSION zstd)" || return 1
+    mv -T "$dest.part" "$dest" || return 1
+  fi
+  # Verify both directions with multiplicity, including resumed legacy projections.
+  local mismatch
+  mismatch=$("$DUCKDB" -batch -bail -noheader -list -c "WITH expected AS ($expected), actual AS ($actual)
+    SELECT EXISTS (FROM ((FROM expected EXCEPT ALL FROM actual) UNION ALL
+                         (FROM actual EXCEPT ALL FROM expected)))") || return 1
+  [[ $mismatch == false ]] || { echo "source multiset differs: $dest" >&2; return 1; }
+  rows=$("$DUCKDB" -noheader -list -c "SELECT count(*) FROM read_parquet('$dest')") || return 1
+  [[ $rows =~ ^[0-9]+$ ]] || return 1
+  if [[ -n $filter ]]; then
+    cmp -s "$filter" "$filtersnapshot" || return 1
+  fi
+  receipt_text > "$receipt.part" || return 1
+  mv -T "$receipt.part" "$receipt" || return 1
+  publish_row || return 1
+  rm -f "$raw" "$filtersnapshot" || return 1
+  echo "$(date +%T) $cell $name rows=$rows"
+}
+receipt_text() {
+  {
+    printf '%s\t%s\t%s\t%s\t%s\n' "$cell" "$TABLE$SUFFIX" "$name" "$md5" "$size" &&
+    printf 'projection=%s\nfilter=%s\nfilter_sha256=%s\n' "$COLS" "$filter" "$filter_hash" &&
+    sha256sum "$dest" &&
+    { [[ -z $recovery ]] || sha256sum "$recovery"; }
+  }
+}
+
+# Bash functions inherit the worker's local shard fields. Lock the append fd
+# itself so all workers serialize the entire TSV record, including on retry.
+publish_row() (
+  local row
+  printf -v row '%s\t%s\t%s\t%s\t%s\t%s' "$cell" "$TABLE$SUFFIX" "$name" "$md5" "$size" "$rows" || return 1
+  [[ ! -e $HERE/manifest.tsv || -f $HERE/manifest.tsv ]] || return 1
+  exec 9>>"$HERE/manifest.tsv" || return 1
+  flock -x 9 || return 1
+  local existing
+  existing=$(awk -F '\t' -v c="$cell" -v t="$TABLE$SUFFIX" -v n="$name" '$1==c && $2==t && $3==n' "$HERE/manifest.tsv") || return 1
+  if [[ -n $existing ]]; then
+    [[ $existing == "$row" ]] || return 1
+    return 0
+  fi
+  printf '%s\n' "$row" >&9 || return 1
+)
+export -f one receipt_text publish_row
+export TABLE COLS OUT TMP DUCKDB HERE CANDIDATES SUFFIX BUCKET_BASE
+
+for cell in $CELLS; do
+  tok=""
+  while :; do
+    url="${BUCKET_BASE%/}/storage/v1/b/clusterdata_2019_$cell/o?prefix=$TABLE-&maxResults=1000&fields=nextPageToken,items(name,md5Hash,size)"
+    [[ -n $tok ]] && url="$url&pageToken=$tok"
+    page=$(curl -sSf --retry 5 "$url") || exit 1
+    "$DUCKDB" -noheader -csv -c "SELECT '$cell', name, md5Hash, size FROM (SELECT unnest(items, recursive:=true) FROM read_json_auto('/dev/stdin')) WHERE name LIKE '%.parquet.gz'" <<<"$page" || exit 1
+    tok=$(sed -n 's/.*"nextPageToken": *"\([^"]*\)".*/\1/p' <<<"$page")
+    [[ -z $tok ]] && break
+  done
+done | tr ',' ' ' | xargs -P "$JOBS" -L 1 bash -c 'one "$@" || exit 255' _ ||
+  { echo "FAILED $TABLE$SUFFIX $CELLS: at least one shard failed; rerun to resume" >&2; exit 1; }
+echo "done $TABLE$SUFFIX $CELLS"

@@ -9,7 +9,7 @@ from functools import lru_cache
 from statistics import mean, median
 from zoneinfo import ZoneInfo
 
-from resources import PROFILE
+from resources import PROFILE, active
 from trace import HOUR, ORIGIN, WEEK, WINDOW, quantile
 
 TAUS = PROFILE.taus
@@ -115,6 +115,7 @@ def memory_targets(samples):
 
 class Forecast:
     def __init__(self, history, cutoff, zone):
+        active()
         if not history.usable or history.start+WEEK != cutoff:
             raise ValueError("A complete eligible lookback must close at issue")
         first = (cutoff-ORIGIN)//HOUR-168
@@ -174,13 +175,14 @@ class Score:
     excess95: float
     volume_cpu_us: str = None
     observed_us: int = None
+    reservation_us: str = None
 
     @property
     def pair(self):
         return Fraction(self.hits,self.count), self.cost
 
 
-def score(sched,start,week,scale):
+def score(sched,start,week,scale,profile=PROFILE):
     requests = {v:Decimal(str(v)) for v in set(sched)}
     def tick(value):
         scaled = value*10000
@@ -189,6 +191,7 @@ def score(sched,start,week,scale):
     ticks = tuple(tick_values[v] for v in sched)
     # The observed starting request and a carried value can be off-grid.
     changes = sum(a!=b for a,b in zip((Decimal(str(start))*10000,)+ticks,ticks))
+    request_us = dict.fromkeys(requests,0)
     r = 0.
     excess_durations = {}
     observed_us = 0
@@ -203,6 +206,7 @@ def score(sched,start,week,scale):
         if difference>0:
             key = (x,sched[h])
             excess_durations[key] = excess_durations.get(key,0) + micros
+        request_us[sched[h]] += micros
         r += sched[h]*duration
         if difference>0 and segment != previous:
             excess.append(float(difference))
@@ -213,8 +217,9 @@ def score(sched,start,week,scale):
     with localcontext() as ctx:
         ctx.prec = len(str(volume_us.numerator)) + 4*len(str(volume_us.denominator))
         volume_text = str(Decimal(volume_us.numerator)/Decimal(volume_us.denominator))
+    reservation = sum(Fraction(requests[v])*micros for v,micros in request_us.items())
     return Score(r,hits,len(week.peaks),float(volume_us/HOUR),week.exposure,changes,
-                 r/(float(scale)*week.exposure)+PROFILE.gamma*changes, quantile(excess,.95) if excess else 0., volume_text, observed_us)
+                 r/(float(scale)*week.exposure)+profile.gamma*changes, quantile(excess,.95) if excess else 0., volume_text, observed_us, str(reservation))
 
 
 def frequency(value):
@@ -222,11 +227,14 @@ def frequency(value):
 
 
 def average(vectors):
-    return {p:(mean(frequency(v[p][0]) for v in vectors), mean(v[p][1] for v in vectors)) for p in GRID}
+    return {p:(mean(frequency(v[p][0]) for v in vectors), mean(v[p][1] for v in vectors)) for p in vectors[0]}
 
 
-def choose(vector, fallback=None, grid=GRID):
-    feasible = [p for p in grid if frequency(vector[p][0])<=EPS]
+def choose(vector, fallback=None, grid=None, profile=PROFILE):
+    if grid is None:
+        grid = profile.grid
+    active()
+    feasible = [p for p in grid if frequency(vector[p][0])<=profile.eps]
     if feasible:
         return min(feasible,key=lambda p:vector[p][1]),False
     if fallback is None:
@@ -236,12 +244,14 @@ def choose(vector, fallback=None, grid=GRID):
 
 def shrink(prior,update,n=2):
     return {p:((n*frequency(prior[p][0]) + frequency(update[p][0]))/(n+1),
-               (n*prior[p][1]+update[p][1])/(n+1)) for p in GRID}
+               (n*prior[p][1]+update[p][1])/(n+1)) for p in prior}
 
 
-def track(q,f):
-    return min(TAUS[-1],max(TAUS[0],q+f-EPS))
+def track(q,f,profile=PROFILE):
+    update = q+f-profile.eps if profile.eta == 1 else q+profile.eta*(f-profile.eps)
+    return min(profile.taus[-1],max(profile.taus[0],update))
 
 
-def snap(q):
-    return TAUS[bisect_right(TAU_MIDPOINTS, Decimal(str(q)))]
+def snap(q,profile=PROFILE):
+    mids = tuple((Decimal(str(a))+Decimal(str(b)))/2 for a,b in zip(profile.taus,profile.taus[1:]))
+    return profile.taus[bisect_right(mids, Decimal(str(q)))]
