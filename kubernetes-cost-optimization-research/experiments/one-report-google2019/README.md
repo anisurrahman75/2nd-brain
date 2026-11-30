@@ -32,6 +32,43 @@ Review both pilots, the memory design and the [first-cell checklist](first-cell-
 
 ## Confirmation inputs, diagnostics and sensitivity runs
 
+### Durable cell bundles
+
+From this experiment directory, after both live full audits of a cell have passed, seal it into a fresh directory on durable storage. The pilot bundle also captures the validated event-only planning funnels for a–h and the downloader manifest prefix. Only cell a's usage is needed for that bundle. Keep d–h usage sealed until the approved freeze.
+
+```bash
+cell=a
+archive=/path/to/durable/bundles
+python3 -B cell_bundle.py seal "$cell" "$archive/$cell"
+python3 -B cell_bundle.py verify-live "$cell" "$archive/$cell"
+```
+
+Retain the printed manifest SHA-256 separately. The manifest covers both snapshots (including split pieces), both audit receipts and population tables, the independent source inventory, original usage receipts, funnel bindings and memory-window evidence. Sealing checks the copied bytes against the live audited generation. The following commands verify the seal, restore it to a fresh directory and reanalyze it with the repository code and local DuckDB.
+
+```bash
+python3 -B cell_bundle.py verify "$cell" "$archive/$cell" --sha256 "$seal"
+export ONE_REPORT_BUNDLES=/path/to/restored/bundles
+python3 -B cell_bundle.py restore "$cell" "$archive/$cell" --sha256 "$seal" --out "$ONE_REPORT_BUNDLES/$cell"
+python3 -B cell_bundle.py sensitivities "$cell" "$ONE_REPORT_BUNDLES/$cell" --out ../../.state/cache-oom-a.json
+for resource in cpu memory; do
+  ONE_REPORT_RESOURCE=$resource python3 -B protocol.py full-audit "$cell"
+  ONE_REPORT_RESOURCE=$resource python3 -B protocol.py pilot a
+done
+```
+
+Use a fresh results directory for a repeated pilot. With `ONE_REPORT_BUNDLES` set, full audit verifies the sealed evidence and recomputes the matured instance-week reconciliation and weekly running exposure. Pilot, precision, freeze and confirmation use the same commands and publication gates as the live workflow. Restore b–h under the same root as they become available. Unset the variable when performing a new live extraction. Restoring a bundle recovers the audited analysis inputs. The raw projections for noncandidate jobs cannot be reconstructed from a bundle.
+
+The cache analysis fits each registered memory grid schedule on the prior week, then scores the two common-case replays on eligible job-weeks at days 14 and 21. Its JSON includes measured and running duration, invalid or missing cache counts, matched job-weeks, unmatched job counts and grid totals in each arm. The episode analysis reports eligible, excluded and FAIL/KILL counts and fractions by assignment group. A conflicting ancillary value among copies makes that measurement unknown.
+
+Manual eviction is a separate operator decision. First verify the seal against live inputs, restore an independent copy, check the offline audit and sensitivity outputs, and satisfy the review's cell-a CPU reconciliation requirement. The following manual command, from this directory, removes only the selected cell's usage and population projections. Retain the bundle, its independent digest, and the event and downloader evidence. Run it only for a completed cell after the downloader has released it.
+
+```bash
+case "$cell" in
+  [a-h]) rm -rI -- "../../data/google-clusterdata-2019/v3/processed/$cell/instance_usage" \
+                  "../../data/google-clusterdata-2019/v3/processed/$cell/usage_population" ;;
+esac
+```
+
 Confirmation scores the seven audited local snapshots for b–h. Run `protocol.py confirm` after freeze. For an input-only check, pass the seven snapshot directories to `run.py --phase confirm --diagnostics-only --local-extraction DIR... --out DIR`. The reader verifies the per-cell replay counts from each audit. Tagged exports support input diagnostics with `--manifest counts.json --input SHARD...`. Their count manifest records collection, instance and usage rows before deduplication for every cell b–h.
 
 Use `--diagnostics-only` in a fresh output directory for the pre-freeze funnel. It writes `diagnostics.json` with per-job and per-cell exposure and exclusions, schedule diversity at issue, donor counts among all eligible closures, update eligibility and paired job and CPU shares. Input CPU totals integrate accepted normalized CPU over observed instance-time. Each distinct instance-hour with any observation contributes one to the frequency denominator. The pilot shares use odd-ID evaluation jobs. For audited local inputs, `paired_cpu_share` divides accepted paired CPU-hours by the raw top-level job CPU-hours on days 21–27 across candidates and noncandidates. Raw totals count source windows with their multiplicities, before replay’s overlap and episode checks. `candidate_paired_cpu_share` uses accepted candidate exposure. Daily raw totals for child, zero and unknown alloc IDs are available in `usage-population.csv`.
@@ -59,6 +96,25 @@ Unordered shards are indexed on disk by cell, collection, instance and window en
 Before the independent-review fixes, on Linux x86-64 with an AMD Ryzen 5 5500U and Python 3.12.3, GNU time measured **17.85 s wall time and 63,084 KiB peak RSS (61.6 MiB)** for the command above. It generated 598,544 rows (2,048 collections, 34,210 instance events and 562,286 usage windows), closed 126 paired day-28 reports, and wrote all three outputs. This is a single end-to-end synthetic measurement. Input SHA-256 was `67fd966bed77be929792d302532d952ae8bbb6e7276f5670445010e799e49526`. Replay source SHA-256 was `b27a7d0c2941039156c81efd34d5f60cc1055c93a0e2532a871b21f12185a20e` over the concatenated bytes of run.py, trace.py, spool.py, policies.py, stats.py and synthetic.py in that order.
 
 Size the local scratch volume for the indexed input and output together. Peak RAM still depends on the largest collection-week, its event history, and the number of scored jobs retained for inference. Matching compares each eligible target against its cell's closed reports. Measure the largest real collection and paired cohort before extrapolating the benchmark to a full cell.
+
+### Development configuration sweeps
+
+Run `python3 -B run.py --synthetic-large 2048 --configs configs.json --split even --draws 10 --out ../../.state/tuning-demo`. For example, `[{}, {"taus":[0.75,0.95,0.99],"second":[1,3,6],"eps":0.03,"gamma":0.01,"n0":0.5,"eta":0.75}]` compares the registered CPU policy with one alternative. For memory, `second` sets headroom multipliers. Each entry in `tuning.json` records the effective settings, fitted P, paired count and E-versus-P comparison, including the capacity interval and harm bounds. The file also records the input and code hashes and draw count.
+
+Use `--local-extraction DIR...` for audited development snapshots. With cell a present, all policies fit on its even IDs in the first development week. Cell-a evaluation defaults to even IDs for search and accepts `--split odd` for the check. Cells b and c evaluate all IDs. A b/c-only invocation fits the prior on the supplied cells' development weeks. Tuning rejects d–h and confirmation mode. Configurations share ingestion, reconstructed weeks, forecasts and schedule scores. Each keeps its own prior, issued requests and feedback.
+
+The scratch database stores typed instance events and usage keyed by a compact instance ID and window end. Standard five-minute windows need only their end timestamp. Exceptional starts, exact decimal usage text, arrival order, duplicate counts and matured dispositions survive replay.
+
+Local CPU measurements used Python 3.12.3 on a Ryzen 5 5500U, with ten bootstrap draws and one run per entry. Database sizes include events and indexes. Wall times include generation, hashing, replay, diagnostics and report output. Other local tests ran concurrently.
+
+| Synthetic collections | Usage rows | JSON spool | Typed spool | JSON wall | Typed wall |
+|---:|---:|---:|---:|---:|---:|
+| 512 | 271,771 | 47.34 MB | 10.38 MB | 29.23 s | 25.24 s |
+| 2,048 | 562,286 | 100.20 MB | 22.23 MB | 54.42 s | 42.67 s |
+
+On the larger input, a summary-only sweep over `[{}, {"n0":0.5}, {"gamma":0.01}]` took 25.74 s with `--split odd --draws 10` and the same 22.23 MB spool. Scaling by usage rows to **743.5 million** gives **29.4 GB** of scratch and **15.7 hours** for one ordinary replay, or **9.5 hours** for this three-configuration sweep. A sizing stress test shuffled blocks of 8,192 rows (seed 7), used 12-digit collection and machine IDs, 17 fractional digits of usage and a sample rate of .03125. Its 38.22 MB spool projects to **50.5 GB**. These estimates assume the fixture's event-to-usage ratio. Source Parquet, spill and output files need additional space. Shard order, cohort size, matching, policy grids and bootstrap draws can change runtime substantially.
+
+The 512- and 2,048-collection input SHA-256 values were `25fc23cbb4a4d09caf2a11d2a63024a52346c0fcc2efac43be6c4ab23cb399b1` and `67fd966bed77be929792d302532d952ae8bbb6e7276f5670445010e799e49526`. The wide-input hash was `5261ce14b3b2a62d2f0f10a95613ba4b4779c5b7844a933a381464b9bb58da8b`. Timing-run source SHA-256 was `2117d5843bba6b628668387a058cb131f53c8433b575a3b4ac82d6dde10b91cf` over run.py, spool.py, trace.py, policies.py, resources.py, stats.py and synthetic.py in order.
 
 ## Offline eligibility funnel
 

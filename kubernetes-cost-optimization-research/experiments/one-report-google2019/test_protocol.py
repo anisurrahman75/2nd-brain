@@ -95,7 +95,7 @@ class ProtocolTest(unittest.TestCase):
                     FROM starts""",
                     "instance_events": """SELECT collection_id,0 instance_index,0 collection_type,
                     0 alloc_collection_id, 1 machine_id, NULL::INT missing_type,.5 request_cpus,.4 request_memory,
-                    start_time+k*300000000 AS time, 3+k AS type FROM starts CROSS JOIN range(2) t(k)"""}
+                    start_time+k*300000000 AS time, CASE WHEN k=1 AND collection_id=1 THEN 5 ELSE 3+k END AS type FROM starts CROSS JOIN range(2) t(k)"""}
                 sql = [f"COPY (SELECT i collection_id FROM range(1,4) t(i)) TO '{funnel}/candidates.parquet'",
                        """CREATE TABLE starts AS SELECT i,i collection_id,600000000+d*86400000000 start_time
                           FROM range(1,4) t(i), range(29) u(d)"""]
@@ -112,7 +112,8 @@ class ProtocolTest(unittest.TestCase):
                     0 alloc_instance_index,{{'cpus':avg_cpu,'memory':avg_cpu/2}} average_usage,
                     {{'cpus':avg_cpu,'memory':avg_cpu*2}} maximum_usage,
                     {{'cpus':avg_cpu,'memory':NULL::DOUBLE}} random_sample_usage,
-                    avg_cpu assigned_memory,0.0 page_cache_memory FROM '{projected}'
+                    CASE WHEN collection_id=2 THEN 1 ELSE avg_cpu END assigned_memory,
+                    CASE WHEN start_time=600000000 THEN NULL ELSE .05 END page_cache_memory FROM '{projected}'
                     UNION ALL BY NAME SELECT 8 collection_id,0 collection_type,0 alloc_collection_id,
                        1815000000000::BIGINT start_time,1815300000000::BIGINT end_time,
                        {{'cpus':9.0,'memory':1.0}} average_usage) TO '{raw}' (FORMAT parquet)"""],check=True)
@@ -266,6 +267,71 @@ class ProtocolTest(unittest.TestCase):
                           (results/"confirmation/cpu/report.md").read_text())
             self.assertEqual(summary["development"],dict(b=3,c=3))
             self.assertEqual(set(summary["comparisons"]["P"]["totals"]),set("defgh"))
+            # Seal and restore outside the live data tree. Remove every fixture
+            # input, audit and snapshot before exercising the restored protocol.
+            def bundle(action,cell,folder,*extra,ok=True):
+                result = subprocess.run([sys.executable,"-B","cell_bundle.py",action,cell,folder,*extra],
+                    cwd=exp,env=env,text=True,capture_output=True)
+                self.assertEqual(result.returncode==0,ok,result.stderr)
+                return result.stdout.strip()
+
+            seals = {}
+            for cell in "abcdefgh":
+                folder = root/"sealed"/cell
+                seals[cell] = bundle("seal",cell,folder)
+                self.assertEqual(bundle("verify-live",cell,folder),seals[cell])
+            source = root/"sealed/a"
+            bundle("sensitivities","a",source,"--out",root/"before.json")
+            live_usage = data/"processed/a/instance_usage/s.parquet"
+            original_usage = live_usage.read_bytes()
+            live_usage.write_bytes(original_usage+b"changed")
+            bundle("verify-live","a",source,ok=False)
+            self.assertEqual(bundle("verify","a",source),seals["a"])
+            live_usage.write_bytes(original_usage)
+            side = source/"receipts/s.json"
+            before = side.read_bytes()
+            side.write_bytes(before+b" ")
+            bundle("verify","a",source,ok=False)
+            side.write_bytes(before)
+            shutil.rmtree(data/"processed")
+            (data/"manifest.tsv").unlink()
+            shutil.rmtree(state)
+            results.rename(root/"live-results")
+            for cell in "abcdefgh":
+                folder = root/"restored"/cell
+                self.assertEqual(bundle("restore",cell,root/"sealed"/cell,"--out",folder),seals[cell])
+            shutil.rmtree(root/"sealed")
+            env["ONE_REPORT_BUNDLES"] = str(root/"restored")
+            # Revalidate the original freeze with its original pilot artifacts,
+            # independently of rebuilding new pilots and a new freeze below.
+            for resource in ("cpu","memory"):
+                shutil.copytree(root/"live-results"/resource/"pilot-a",results/resource/"pilot-a")
+            shutil.copy(root/"live-results/protocol-freeze.json",results/"protocol-freeze.json")
+            subprocess.run([sys.executable,"-B","-c","import protocol; protocol.verify_freeze()"],
+                           cwd=exp,env=env,check=True)
+            shutil.rmtree(results)
+            for resource in ("cpu","memory"):
+                for cell in "abcdefgh":
+                    cmd("full-audit",cell,resource=resource)
+                cmd("pilot",resource=resource)
+                self.assertEqual((results/resource/"pilot-a/ledger.ndjson").read_bytes(),
+                                 (root/"live-results"/resource/"pilot-a/ledger.ndjson").read_bytes())
+            cmd("freeze","--approved-design-sha256",approved)
+            cmd("confirm")
+            for resource in ("cpu","memory"):
+                ledger_file = Path("confirmation")/resource/"ledger.ndjson"
+                self.assertEqual((results/ledger_file).read_bytes(),(root/"live-results"/ledger_file).read_bytes())
+            bundle("sensitivities","a",root/"restored/a","--out",root/"after.json")
+            self.assertEqual((root/"before.json").read_bytes(),(root/"after.json").read_bytes())
+            sensitivity = json.loads((root/"after.json").read_text())
+            cache = sensitivity["cache"]
+            self.assertEqual((cache["accepted_windows"],cache["missing_or_invalid_windows"],
+                              cache["matched_job_weeks"]),(87,3,6))
+            self.assertEqual(cache["coverage"]["peak"],cache["coverage"]["without_cache"])
+            self.assertLess(cache["grid_totals"]["without_cache"]["(1.0, 1.0)"]["reservation"],
+                            cache["grid_totals"]["peak"]["(1.0, 1.0)"]["reservation"])
+            self.assertEqual(sensitivity["oom_proxy"]["high"],dict(events=29,eligible=58,excluded=0,fraction=.5))
+            self.assertEqual(sensitivity["oom_proxy"]["below"],dict(events=0,eligible=29,excluded=0,fraction=0))
             with (exp/"policies.py").open("a") as f:
                 f.write("\n# fixture drift\n")
             cmd("confirm",error="pilot inputs")

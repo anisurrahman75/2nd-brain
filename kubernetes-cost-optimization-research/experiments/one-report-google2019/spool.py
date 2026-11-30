@@ -3,8 +3,9 @@ from collections import Counter
 import json
 import sqlite3
 from decimal import Decimal
+from functools import lru_cache
 
-from trace import Job, load_rows
+from trace import WINDOW, Job, instance_event, load_rows, number
 
 
 class StoredJob(Job):
@@ -18,11 +19,12 @@ class StoredJob(Job):
         return self.events.keys() | {i for i, in usage}
 
     def readings(self, instance, after, through, matured=False, shorter=False):
-        query = """select start, finish, machine, cpu, rate from usage
-                   where cell=? and id=? and instance=? and finish>? and finish<=?"""
+        query = """select coalesce(start, finish-?), finish, machine, cpu, rate from usage
+                   where stream=(select rowid from instances where cell=? and id=? and instance=?)
+                   and finish>? and finish<=?"""
         if matured:
             query += " and disposition >= " + ("1" if shorter else "2")
-        rows = self.db.execute(query + " order by finish,seq", (*self.key, instance, after, through))
+        rows = self.db.execute(query + " order by finish,seq", (WINDOW, *self.key, instance, after, through))
         counts = Counter((s,e,m,None if cpu is None else Decimal(cpu),rate) for s,e,m,cpu,rate in rows)
         self.multiplicities = {(instance,r):n for r,n in counts.items() if n>1}
         return counts.keys()
@@ -36,43 +38,59 @@ class Spool:
             self.db.execute("pragma journal_mode=off")
             self.db.execute("pragma cache_size=-8192")
             self.db.executescript("""
-                create table usage(cell text, id integer, instance integer, finish integer,
+                create table usage(stream integer, finish integer,
                     seq integer, start integer, machine integer, cpu text, rate real, disposition integer,
-                    primary key(cell,id,instance,finish,seq)) without rowid;
-                create table metadata(cell text, id integer, kind text, seq integer, payload text,
-                    primary key(cell,id,kind,seq)) without rowid;
+                    primary key(stream,finish,seq)) without rowid;
+                create table events(cell text, id integer, seq integer, instance integer, time integer,
+                    type integer, machine integer, missing integer, request real,
+                    primary key(cell,id,seq)) without rowid;
+                create table metadata(cell text, id integer, seq integer, payload text,
+                    primary key(cell,id,seq)) without rowid;
                 create table instances(cell text,id integer,instance integer,
-                    primary key(cell,id,instance)) without rowid;
+                    unique(cell,id,instance));
             """)
             self.counts = Counter()
             self.ids = set()
+            # Wide source IDs occur once per instance. The bounded cache also
+            # handles exports that interleave several instances in each shard.
+            @lru_cache(maxsize=16384)
+            def stream_id(cell, ident, instance):
+                key = cell, ident, instance
+                self.db.execute("insert or ignore into instances values (?,?,?)", key)
+                return self.db.execute(
+                    "select rowid from instances where cell=? and id=? and instance=?", key
+                ).fetchone()[0]
+
             def entries():
-                previous = None
                 for seq, row in enumerate(rows):
                     cell, ident, kind = row["cell"], int(row["collection_id"]), row["kind"]
                     self.ids.add((cell, ident))
                     self.counts[cell,kind] += 1
                     payload = row["payload"]
-                    if kind in ("collection", "instance"):
+                    if kind == "collection":
                         if not isinstance(payload, str):
                             payload = json.dumps(payload, separators=(",", ":"))
-                        self.db.execute("insert into metadata values (?,?,?,?,?)",
-                                        (cell, ident, kind, seq, payload))
+                        self.db.execute("insert into metadata values (?,?,?,?)",
+                                        (cell, ident, seq, payload))
+                        continue
+                    f = json.loads(payload, parse_float=str) if isinstance(payload, str) else payload
+                    if kind == "instance":
+                        instance, event = instance_event(f)
+                        self.db.execute("insert into events values (?,?,?,?,?,?,?,?,?)",
+                                        (cell, ident, seq, instance, *event))
                         continue
                     if kind != "usage":
                         raise ValueError(f"Unknown record type {kind}")
-                    f = json.loads(payload, parse_float=str) if isinstance(payload, str) else payload
-                    key = cell, ident, int(f["instance_index"])
-                    if key != previous:
-                        self.db.execute("insert or ignore into instances values (?,?,?)", key)
-                        previous = key
+                    stream = stream_id(cell, ident, int(f["instance_index"]))
+                    start, finish = int(f["start_time"]), int(f["end_time"])
                     disposition = 2 if f.get("disposition","accepted")=="accepted" else int(bool(f.get("shorter_valid")))
                     cpu = f.get("cpu")
-                    yield (*key, int(f["end_time"]), seq, int(f["start_time"]), f.get("machine_id"),
-                           None if cpu is None else str(cpu), f.get("sample_rate"), disposition)
+                    yield (stream, finish, seq, None if finish-start == WINDOW else start,
+                           number(f.get("machine_id"), int),
+                           None if cpu is None else str(cpu), number(f.get("sample_rate"), float), disposition)
 
             with self.db:
-                self.db.executemany("insert into usage values (?,?,?,?,?,?,?,?,?,?)", entries())
+                self.db.executemany("insert into usage values (?,?,?,?,?,?,?,?)", entries())
         except BaseException:
             self.db.close()
             raise
@@ -95,14 +113,19 @@ class Spool:
             raise ValueError(f"manifest differs from loaded counts: expected {expected}, loaded {actual}")
 
     def items_for(self, cell, metadata=False, include=None):
-        kinds = ("collection",) if metadata else ("collection", "instance")
         for ident in sorted(i for c,i in self.ids if c == cell):
             if include is not None and not include(ident):
                 continue
             job = StoredJob(self.db, cell, ident)
-            for kind in kinds:
-                sql = "select payload from metadata where cell=? and id=? and kind=? order by seq"
-                records = (dict(cell=cell, collection_id=ident, kind=kind, payload=p)
-                           for p, in self.db.execute(sql, (cell, ident, kind)))
-                load_rows(records, {(cell, ident): job})
-            yield (cell, ident), job
+            sql = "select payload from metadata where cell=? and id=? order by seq"
+            records = (dict(cell=cell, collection_id=ident, kind="collection", payload=p)
+                       for p, in self.db.execute(sql, job.key))
+            load_rows(records, {job.key: job})
+            if not metadata:
+                events = """select instance,time,type,machine,missing,request from events
+                            where cell=? and id=? order by seq"""
+                for instance, *fields in self.db.execute(events, job.key):
+                    event = tuple(fields)
+                    job.events[instance].add(event)
+                    job.event_copies[instance,event] += 1
+            yield job.key, job

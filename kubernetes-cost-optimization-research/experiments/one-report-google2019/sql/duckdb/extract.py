@@ -51,7 +51,7 @@ def verify_provenance(cell):
     return receipt["sha256"], [base/"instance_usage"/name for name in receipt["shards"]]
 
 
-def partition_inputs(work, cell, candidates, shards):
+def partition_inputs(work, cell, candidates, shards, sensitivities=False):
     def run(sql):
         return execute(sql, ":memory:", work, cell)
 
@@ -64,10 +64,12 @@ def partition_inputs(work, cell, candidates, shards):
     for table, paths, columns, predicate in (
         ("events", shards_for(DATA/"processed"/cell, "instance_events"),
          "collection_id,instance_index,time,type,machine_id,missing_type,"
-         f"{PROFILE.request_column} AS request_cpus,alloc_collection_id",
-         f"time >= 0 AND time < {event_stop}"),
+         f"{PROFILE.request_column} AS request_cpus,alloc_collection_id"
+         + (f",time < {event_stop} AS replay_event" if sensitivities else ""),
+         "time >= 0" if sensitivities else f"time >= 0 AND time < {event_stop}"),
         ("usage", shards,
-         f"collection_id,instance_index,start_time,end_time,machine_id,{PROFILE.usage_expression} AS cpu,sample_rate",
+         f"collection_id,instance_index,start_time,end_time,machine_id,{PROFILE.usage_expression} AS cpu,sample_rate"
+         + (",assigned_memory,page_cache_memory" if sensitivities else ""),
          "alloc_collection_id=0 AND start_time>=origin_us() AND start_time<day_start(28)+300000000"),
     ):
         for i in range(0, len(paths), 48):
@@ -82,7 +84,7 @@ def partition_inputs(work, cell, candidates, shards):
                 print(f"{cell} {table}: batch at shard {i}/{len(paths)}", flush=True)
 
 
-def reduce_bucket(work, out, cell, bucket):
+def reduce_bucket(work, out, cell, bucket, sensitivities=False):
     sql = []
     for table, view, schema in (
         ("events", "part", "collection_id BIGINT,instance_index BIGINT,time BIGINT,type INT,"
@@ -91,10 +93,17 @@ def reduce_bucket(work, out, cell, bucket):
          "end_time BIGINT,machine_id BIGINT,cpu DOUBLE,sample_rate DOUBLE"),
     ):
         pattern = f"{table}/*/bucket={bucket}/*.parquet"
+        if sensitivities and table == "events":
+            view = "source_events"
+            schema += ",replay_event BOOLEAN"
         if any(work.glob(pattern)):
             sql.append(f"CREATE TEMP VIEW {view} AS FROM read_parquet({quote(work / pattern)});")
         else:
+            if sensitivities and table == "usage":
+                schema += ",assigned_memory DOUBLE,page_cache_memory DOUBLE"
             sql.append(f"CREATE TEMP TABLE {view} ({schema});")
+    if sensitivities:
+        sql.append("CREATE TEMP VIEW part AS FROM source_events WHERE replay_event;")
     # End the final state after all source windows; day-28 coverage is clipped separately.
     sql.append("""CREATE OR REPLACE TEMP MACRO segment_stop() AS
                greatest(day_start(28)+600000000,getvariable('max_end'));
@@ -123,16 +132,28 @@ def reduce_bucket(work, out, cell, bucket):
             FROM pieces p JOIN checked w USING(collection_id,instance_index,window_id)"""),
     ):
         sql.append(f"COPY ({query}) TO {quote(out / table / f'{bucket}.parquet')} (FORMAT parquet);")
+    if sensitivities:
+        # Replay keeps its original event cutoff. Link to the full event stream
+        # separately so a later terminal can identify the original episode.
+        sql += ["DROP TABLE segments; CREATE OR REPLACE TEMP VIEW part AS FROM source_events;",
+                sql_file("segments.sql")]
+        sidecars = sql_file("memory_windows.sql")
+        for token, folder in (("__WINDOWS__", "memory-windows"), ("__EPISODES__", "episodes")):
+            sidecars = sidecars.replace(quote(token), quote(out/folder/f"{bucket}.parquet"))
+        sql.append(sidecars)
     execute("\n".join(sql), ":memory:", work, cell)
 
 
-def reduce(work, out, cell):
+def reduce(work, out, cell, sensitivities=False):
+    if sensitivities:
+        for name in ("memory-windows","episodes"):
+            (out/name).mkdir(parents=True)
     for path in (out / "usage", out / "pieces", out / "instance", work / "counts", work / "days"):
         path.mkdir(parents=True, exist_ok=True)
     buckets = {int(path.name.split("=")[1]) for table in ("usage","events")
                for path in (work/table).glob("*/bucket=*")}
     for bucket in sorted(buckets):
-        reduce_bucket(work, out, cell, bucket)
+        reduce_bucket(work, out, cell, bucket, sensitivities)
         if bucket % 8 == 0:
             print(f"{cell} reduced bucket {bucket+1}/64", flush=True)
     execute(f"""COPY (SELECT collection_id,time,"user",collection_logical_name,parent_collection_id,

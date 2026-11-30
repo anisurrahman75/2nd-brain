@@ -27,9 +27,33 @@ def resource_results():
     return RESULTS/PROFILE.name
 
 
+def bundle_path(cell):
+    root = os.environ.get("ONE_REPORT_BUNDLES")
+    return Path(root).resolve()/cell if root else None
+
+
+def audit_dir(cell, resource):
+    bundle = bundle_path(cell)
+    return bundle/resource/"audit" if bundle else RESULTS/resource/f"extraction-audit-{cell}"
+
+
+def snapshot_dir(cell, resource):
+    bundle = bundle_path(cell)
+    return bundle/resource/"snapshot" if bundle else SCRATCH/read(audit_dir(cell, resource)/"passed.json")["snapshot"]
+
+
+def planning_funnels():
+    bundle = bundle_path("a")
+    return bundle/"planning" if bundle else RESULTS/"funnel-local"
+
+
 def planning_projection(pilot):
     from sql.duckdb.run import candidate_binding
-    funnels = RESULTS/"funnel-local"
+    funnels = planning_funnels()
+    if bundle_path("a"):
+        from cell_bundle import verify
+        verify(bundle_path("a"), "a")
+        return projection(pilot, funnels, PROFILE.name)
     for cell in ASSIGNMENT["confirmation"]:
         folder = funnels/cell
         extract.require_recovery(DATA,cell,SCRATCH/"gcd2019-recover.log")
@@ -117,10 +141,14 @@ def reconcile_matured(work, out, audit, cell):
 
 def replay_files(snapshot):
     return [snapshot/"snapshot.json", snapshot/"collection.parquet",
+            *snapshot.glob("episodes/*.parquet"), *snapshot.glob("pieces/*.parquet"), *snapshot.glob("memory-windows/*.parquet"),
             *snapshot.glob("usage/*.parquet"), *snapshot.glob("instance/*.parquet")]
 
 
 def full_audit(cell, log):
+    if bundle_path(cell):
+        from cell_bundle import reaudit
+        return reaudit(bundle_path(cell), cell, PROFILE.name)
     if not any(line[:2]==["done", "instance_usage"] and cell in line[2:]
                for line in map(str.split, log.read_text().splitlines())):
         raise ValueError(f"no instance_usage completion marker for cell {cell}")
@@ -139,8 +167,8 @@ def full_audit(cell, log):
         rows = manifest_rows(cell)
         receipts, shards = verify_provenance(cell)
         inventory(work, cell, rows)
-        extract.partition_inputs(work, cell, candidates, shards)
-        extract.reduce(work, out, cell)
+        extract.partition_inputs(work, cell, candidates, shards, PROFILE.name=="memory")
+        extract.reduce(work, out, cell, PROFILE.name=="memory")
         extract.finish(work, out, audit, cell, shards, candidates, "complete")
         execute(f"""COPY (SELECT day,collection_type,allocation,candidate,odd_id,sum(observed_us) observed_us,
                  sum(measured_cpu_us) measured_cpu_us,sum(cpu_us) cpu_us, sum(peak_mem_us) peak_mem_us,
@@ -173,17 +201,24 @@ def full_audit(cell, log):
 
 
 def audited(cell, directory=None):
-    audit = resource_results()/f"extraction-audit-{cell}"
+    audit = audit_dir(cell, PROFILE.name)
     passed = read(audit/"passed.json")
-    if verify_provenance(cell)[0]!=passed["provenance_sha256"]:
+    if bundle_path(cell):
+        from cell_bundle import verify
+        verify(bundle_path(cell), cell)
+    elif verify_provenance(cell)[0]!=passed["provenance_sha256"]:
         raise ValueError("audited shard provenance changed")
-    path = SCRATCH/passed["snapshot"]
+    path = snapshot_dir(cell, PROFILE.name)
+    funnel = bundle_path(cell)/"funnel" if bundle_path(cell) else RESULTS/"funnel-local"/cell
+    if bundle_path(cell) and cell != "a" and digest(funnel/"candidate-binding.json") != digest(
+            planning_funnels()/cell/"candidate-binding.json"):
+        raise ValueError(f"cell {cell} differs from the pilot planning funnel")
     if directory is not None and path.resolve()!=directory.resolve():
         raise ValueError(f"snapshot differs from passed audit for {cell}")
     if (passed.get("resource")!=PROFILE.name or read(path/"snapshot.json").get("resource")!=PROFILE.name
         or passed["cell"] != cell or read(path/"snapshot.json")["status"] != "complete"
         or passed["extraction_sha256"] != extraction_sources()
-        or digest(RESULTS/"funnel-local"/cell/PROFILE.name/"candidates.parquet") != read(path/"snapshot.json")["candidates_sha256"]
+        or digest(funnel/PROFILE.name/"candidates.parquet") != read(path/"snapshot.json")["candidates_sha256"]
         or passed["evidence"] != hashes(audit, (p for p in audit.iterdir() if p.name!="passed.json"))
         or passed["files"] != hashes(path, replay_files(path))):
         raise ValueError(f"extraction audit hashes differ for {cell}")
@@ -194,8 +229,13 @@ def pilot_sources():
     scripts = [p for p in EXPERIMENT.glob("*.py") if not p.name.startswith("test_")]
     scripts += list((EXPERIMENT/"sql").rglob("*.py")) + list((EXPERIMENT/"sql").rglob("*.sql"))
     scripts += [DATA/name for name in ("fetch.sh","droplist.sh","fetch_usage.sh","usage_provenance.py","verify_provenance")]
-    planning = [RESULTS/'funnel-local'/cell/'candidate-binding.json' for cell in ASSIGNMENT['confirmation']]
-    return hashes(ROOT,[*planning,PLAN,PLAN.with_name('memory-extension.md'),*scripts,resource_results()/"extraction-audit-a/passed.json"])
+    sources = hashes(ROOT,[PLAN,PLAN.with_name("memory-extension.md"),*scripts])
+    for cell in ASSIGNMENT["confirmation"]:
+        logical = RESULTS/"funnel-local"/cell/"candidate-binding.json"
+        sources[str(logical.relative_to(ROOT))] = digest(planning_funnels()/cell/logical.name)
+    logical = resource_results()/"extraction-audit-a/passed.json"
+    sources[str(logical.relative_to(ROOT))] = digest(audit_dir("a",PROFILE.name)/"passed.json")
+    return sources
 
 
 def pilot_outputs(out):
@@ -210,7 +250,8 @@ def pilot(cell):
     dest = resource_results()/"pilot-a"
     if dest.exists():
         raise FileExistsError(dest)
-    snapshot = SCRATCH/read(resource_results()/"extraction-audit-a/passed.json")["snapshot"]
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    snapshot = snapshot_dir("a",PROFILE.name)
     with TemporaryDirectory(dir=RESULTS, prefix=".pilot-") as tmp:
         out = Path(tmp)/"pilot"
         sources = pilot_sources()
@@ -225,9 +266,16 @@ def pilot(cell):
     return dest
 
 
+def bundled_manifest_rows(cell):
+    with (bundle_path(cell)/"downloader.tsv").open() as f:
+        return sorted(r for r in csv.reader(f,delimiter="\t") if r[:1]==[cell] and
+                      r[1] in ("instance_events","collection_events","instance_events_recovered","instance_usage"))
+
+
 def source_manifest_prefix(length=None):
     # fetch.sh appends one TSV row per completed shard, including later cells.
-    with (DATA/"manifest.tsv").open("rb") as f:
+    manifest = bundle_path("a")/"downloader.tsv" if bundle_path("a") else DATA/"manifest.tsv"
+    with manifest.open("rb") as f:
         contents = f.read() if length is None else f.read(length)
     end = contents.rfind(b"\n") + 1
     return dict(bytes=end, sha256=sha256(contents[:end]).hexdigest())
@@ -238,7 +286,7 @@ def freeze_chain():
     register = plan.split("## 2. Protocol register\n",1)[1].split("\n## 3.",1)[0].strip()
     cohort = plan.split("## 3. Google extraction and audit gate\n",1)[1].split("\n## 4.",1)[0].strip()
     pilot_dir = resource_results()/"pilot-a"
-    audit = resource_results()/"extraction-audit-a"
+    audit = audit_dir("a",PROFILE.name)
     binding = read(pilot_dir/"pilot-input.json")
     if binding.get("resource")!=PROFILE.name or read(pilot_dir/"summary.json").get("resource")!=PROFILE.name:
         raise ValueError("pilot resource differs")
@@ -253,16 +301,21 @@ def freeze_chain():
     if (pilot_dir/"precision.md").read_text()!=planning_projection(read(pilot_dir/"dispersion.json")):
         raise ValueError("pilot precision table differs from dispersion and funnel counts")
     with (audit/"input-manifest.tsv").open() as f:
-        if list(csv.reader(f, delimiter="\t")) != manifest_rows("a"):
+        if list(csv.reader(f, delimiter="\t")) != (bundled_manifest_rows("a") if bundle_path("a") else manifest_rows("a")):
             raise ValueError("pilot source manifest changed")
     evidence = [pilot_dir/n for n in ("summary.json","dispersion.json","precision.md","pilot-input.json")]
-    evidence += [RESULTS/"funnel-local"/c/PROFILE.name/"funnel.csv" for c in "defgh"]
-    evidence += [RESULTS/"funnel-local"/c/name for c in ZONES
-                 for name in ("candidates.parquet","candidate-binding.json")]
-    evidence += [audit/"passed.json", audit/"input-manifest.tsv"]
+    evidence_hashes = hashes(RESULTS,evidence)
+    for cell in ZONES:
+        names = ["candidates.parquet","candidate-binding.json"]
+        if cell in ASSIGNMENT["confirmation"]:
+            names.append(f"{PROFILE.name}/funnel.csv")
+        for name in names:
+            evidence_hashes[f"funnel-local/{cell}/{name}"] = digest(planning_funnels()/cell/name)
+    for name in ("passed.json","input-manifest.tsv"):
+        evidence_hashes[f"{PROFILE.name}/extraction-audit-a/{name}"] = digest(audit/name)
     return dict(resource=PROFILE.name,grid=PROFILE.grid,design_sha256=digest(PLAN.with_name("memory-extension.md")),register=register, cohort=cohort, plan_sha256=digest(PLAN), assignment=ASSIGNMENT,
                 extraction_sql=sql, analysis_sha256=hashes(EXPERIMENT,scripts),
-                evidence_sha256=hashes(RESULTS,evidence), input_manifest_sha256=digest(audit/"input-manifest.tsv"),
+                evidence_sha256=evidence_hashes, input_manifest_sha256=digest(audit/"input-manifest.tsv"),
                 confirmation_format="audited-local",
                 revision=subprocess.check_output(["git","rev-parse","HEAD"],cwd=EXPERIMENT,text=True).strip())
 
@@ -343,7 +396,7 @@ def confirm():
         out = Path(tmp)/"confirmation"
         states = {}
         for resource in PROFILES:
-            paths = [SCRATCH/read(RESULTS/resource/f"extraction-audit-{c}/passed.json")["snapshot"]
+            paths = [snapshot_dir(c,resource)
                      for c in "bcdefgh"]
             target = out/resource
             subprocess.run([sys.executable,"-B",EXPERIMENT/"run.py","--phase","confirm",

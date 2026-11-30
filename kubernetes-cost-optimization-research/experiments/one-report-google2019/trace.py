@@ -47,6 +47,12 @@ def usage_window(payload):
             number(payload.get("sample_rate"), float))
 
 
+def instance_event(p):
+    return int(p["instance_index"]), (
+        int(p["time"]), number(p.get("type"), int), number(p.get("machine_id"), int),
+        number(p.get("missing_type"), int), number(p.get("request_cpu"), float))
+
+
 def load_rows(rows, jobs=None):
     if jobs is None:
         jobs = defaultdict(Job)
@@ -62,10 +68,7 @@ def load_rows(rows, jobs=None):
                              number(p.get("parent_collection_id"), int), number(p.get("vertical_scaling"), int),
                              number(p.get("alloc_collection_id"), int)))
         elif kind == "instance":
-            inst = int(p["instance_index"])
-            event = (
-                int(p["time"]), number(p.get("type"), int), number(p.get("machine_id"), int),
-                number(p.get("missing_type"), int), number(p.get("request_cpu"), float))
+            inst, event = instance_event(p)
             job.events[inst].add(event)
             job.event_copies[inst,event] += 1
         elif kind == "usage":

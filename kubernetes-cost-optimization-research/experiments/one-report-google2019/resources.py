@@ -113,7 +113,7 @@ def development_profiles(configs):
                 if key == "second" and PROFILE.name == "cpu" and any(
                         type(k) != int or 24 % k for k in items):
                     raise ValueError("CPU block counts must divide 24")
-                values[key] = tuple(items)
+                values[key] = tuple(map(float, items)) if key == "taus" else tuple(items)
             elif value < 0 or key == "eps" and value > 1:
                 raise ValueError(f"invalid {key}")
             elif key in ("eps", "n0", "eta"):
