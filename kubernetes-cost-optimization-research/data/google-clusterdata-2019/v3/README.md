@@ -8,7 +8,23 @@ The buckets can be downloaded without an account or Google Group membership. [`f
 ./fetch.sh instance_events "a b c d e f g h" 4   # table, cells, parallel downloads
 ```
 
-Rows kept: `collection_events` are complete, so collection-level counts such as the van Loo reproduction are unaffected. [`droplist.sh`](droplist.sh) lists collections whose final collection event is FAIL, FINISH, KILL or LOST less than 6 days after they appear. Eligibility needs an observed instance-hour in each of 7 lookback days, so these collections can never be a target, donor or prior. `fetch.sh` removes their `instance_events` and `instance_usage` rows. In cell a this keeps 22,645 of 5.2 million collections, and about 55% of instance-event rows in the earliest shards. Run `droplist.sh` after `collection_events` finishes and before downloading instance tables. The `kept_rows` column in `manifest.tsv` counts rows after this filter.
+Collection events are complete. The v2 droplist retains time-zero collections and conflicting final event types. It drops collections with positive first event time and a single terminal event type less than six days after the clipped first event. The previous filter is `short_collections.v1.parquet`. Recovery projects the IDs in v1 minus v2 into `instance_events_recovered/`. The funnel and extraction combine both event directories after the last recovery-log line ends in `recover exit=0` and the two shard inventories reconcile. Only finished Parquet files contribute.
+
+## Candidate usage and population totals
+
+Preserve the exact previous candidate Parquet file before rerunning the funnel. For each cell, supply an independently obtained bucket inventory as a headerless TSV with five columns in order: cell, source table, shard basename (including `.parquet.gz`), base64 MD5 and source byte count. Include the complete listings for collection events, instance events and instance usage. The local projection manifest supplies the sixth column, kept rows, for legacy shards. A completion marker alone cannot establish completeness.
+
+```bash
+./fetch_usage.sh a /path/to/new/candidates.parquet /path/to/source-inventory.tsv \
+  --old-candidates /path/to/old/candidates.parquet
+./verify_provenance a /path/to/new/candidates.parquet /path/to/source-inventory.tsv
+```
+
+For cells with no legacy usage, omit `--old-candidates`. With a legacy filter, the downloader checks each existing shard against the checksum-verified source projected with that filter, including duplicate counts. It writes newly covered collections to `instance_usage_extra/`. For a source shard with no legacy projection, the supplement contains the full new candidate selection. This saves local projection space; obtaining population totals still requires reading each source shard. Use `--bucket /local/bucket` or a `file://` URL to read local sources.
+
+Each usage shard has a JSON receipt beside its new projection. It binds the source listing, filter digest, exact columns, preprocessing scripts, legacy manifest entry when present, and hashes of projected and population files. Resume and verification check the receipts against the current inputs. `source-inventory.tsv` and the verified original candidate file are retained in the processed cell directory. Complete audit and freeze verify these bindings.
+
+`usage_population/` contains per-shard raw observed microseconds and finite, nonnegative mean-CPU integrals, split at trace-day boundaries from 600 seconds. Rows are grouped by collection type, candidate membership, odd/even ID and zero, child or unknown alloc ID. These totals include source multiplicities. Accepted replay exposure is measured separately after window and machine validation.
 
 Columns kept:
 

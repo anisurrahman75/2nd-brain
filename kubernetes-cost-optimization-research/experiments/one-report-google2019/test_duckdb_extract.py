@@ -37,6 +37,7 @@ class ExtractionTest(unittest.TestCase):
             data = work / "processed/a"
             for table in ("instance_events","collection_events","instance_usage"):
                 (data/table).mkdir(parents=True)
+            (data/"instance_events_recovered").mkdir()
             usage = data/"instance_usage/u.parquet"
             candidates = work/"candidates.parquet"
             # The key exceeds the exact integer range of binary64.
@@ -52,13 +53,16 @@ class ExtractionTest(unittest.TestCase):
                   ({t}+100000000,10,5,4,3,0),({t}+200000000,10,5,8,NULL,0),
                   ({t}+300000000,0,5,NULL,NULL,0),({t}+300000001,3,5,NULL,NULL,0))
                   v(time,type,machine_id,request_cpus,missing_type,alloc_collection_id))
-                  TO '{data}/instance_events/e.parquet';
+                  TO '{data}/instance_events_recovered/e.parquet';
+            COPY (FROM '{data}/instance_events_recovered/e.parquet' WHERE false) TO '{data}/instance_events/e.parquet';
             COPY (SELECT {ident} AS collection_id,0 AS collection_type,0 AS instance_index,5 AS machine_id,
-                   .25 AS avg_cpu,1 AS sample_rate,* FROM (VALUES
+                   .12345678::FLOAT AS avg_cpu,1 AS sample_rate,* FROM (VALUES
                   ({t}-300000000,{t},0),({t},{t}+300000000,0),({t},{t}+300000000,0),
                   ({t}+300000000,{t}+600000000,0),({t}+7,{t}+9,42),
                   ({t}+610000000,{t}+710000000,0),({t}+620000000,{t}+720000000,0),
-                  ({t}+800000000,{t}+1100000000,0))
+                  ({t}+800000000,{t}+1100000000,0),({t}+700000000,NULL,0),
+                  (2419800000000-300000000,2419800000000,0),
+                  (2419800000000-150000000,2419800000000+150000000,0))
                   v(start_time,end_time,alloc_collection_id)) TO '{usage}';
             """
             out = work/"out"
@@ -70,6 +74,8 @@ class ExtractionTest(unittest.TestCase):
                 extract.partition_inputs(work,"a",candidates,shards)
                 extract.reduce(work,out,"a")
                 extract.finish(work,out,audit,"a",shards,candidates,"partial")
+                from protocol import reconcile_matured
+                reconcile_matured(work,out,audit,"a")
             query = f"""SELECT day,piece_start-{t} AS offset_us,weight_us,request_cpu
                 FROM read_parquet('{out}/pieces/*.parquet') WHERE start_time={t} ORDER BY piece_start"""
             result = subprocess.check_output([CLI,"-csv","-c",query],text=True)
@@ -80,12 +86,13 @@ class ExtractionTest(unittest.TestCase):
                               (1,200000000,100000000,"8.0")])
             counts = json.loads((audit/"snapshot.json").read_text())["counts"]
             self.assertEqual(counts["duplicate_rows"],1)
-            self.assertEqual(counts["any_unknown_windows"],6)
+            self.assertEqual(counts["any_unknown_windows"],8)
             self.assertEqual(counts["known_at_start"],1)
             self.assertEqual(counts["conservation_errors"],0)
             with (audit/"counts.csv").open() as f:
                 by_reason = {r["disposition"]:int(r["unique_windows"]) for r in csv.DictReader(f)}
-            self.assertEqual(by_reason["overlap"],2)
+            self.assertEqual(by_reason["nonpositive_or_null"],1)
+            self.assertEqual(by_reason["overlap"],4)
             self.assertEqual(by_reason["accepted"],1)
             record = subprocess.check_output([CLI,"-csv","-c",f"""
                 SELECT request_cpu,zero_us::BIGINT AS zero_us,unknown_us::BIGINT AS unknown_us
@@ -99,5 +106,33 @@ class ExtractionTest(unittest.TestCase):
             subprocess.run(args+["--input-smoke","--smoke-collection",str(ident)],check=True)
             self.assertEqual([p.name for p in smoke.iterdir()],["input-smoke.json"])
             report = json.loads((smoke/"input-smoke.json").read_text())
-            self.assertEqual(report["observed_us"],300000000)
-            self.assertEqual(report["rows"],dict(collection=1,instance=6,usage=7))
+            self.assertEqual(report["observed_us"],600000000)
+            self.assertEqual(report["rows"],dict(collection=1,instance=6,usage=9))
+
+
+            # Historical partial snapshots remain valid inputs to the smoke reader.
+            legacy = work/"legacy"
+            shutil.copytree(out,legacy)
+            metadata = json.loads((legacy/"snapshot.json").read_text())
+            del metadata["counts"]["replay_rows"]
+            (legacy/"snapshot.json").write_text(json.dumps(metadata))
+            for part in (out/"usage").glob("*.parquet"):
+                funnel.execute(f"COPY (SELECT * EXCLUDE(disposition,shorter_valid) FROM '{part}') "
+                               f"TO '{legacy/'usage'/part.name}'",":memory:",work,"a")
+            subprocess.run([sys.executable,"-B",str(EXPERIMENT/"run.py"),"--local-extraction",legacy,
+                            "--input-smoke","--out",work/"old-smoke"],check=True)
+            self.assertEqual(json.loads((work/"old-smoke/input-smoke.json").read_text())["rows"],report["rows"])
+
+            # An entirely quarantined shard still has a verifiable empty replay inventory.
+            null_shard = work/"null.parquet"
+            funnel.execute(f"COPY (FROM '{usage}' WHERE end_time IS NULL) TO '{null_shard}'",
+                           ":memory:",work,"a")
+            scratch = work/"null-only"
+            scratch.mkdir()
+            with patch.object(extract,"DATA",work), patch.object(funnel,"DATA",work):
+                extract.partition_inputs(scratch,"a",candidates,[null_shard])
+                extract.reduce(scratch,scratch/"out","a")
+                extract.finish(scratch,scratch/"out",scratch/"audit","a",[null_shard],candidates,"partial")
+                reconcile_matured(scratch,scratch/"out",scratch/"audit","a")
+                counts = json.loads((scratch/"audit/snapshot.json").read_text())["counts"]
+                self.assertEqual((counts["source_rows"],counts["replay_rows"]),(1,0))

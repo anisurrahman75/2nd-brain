@@ -23,6 +23,16 @@ class FunnelTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             return list(csv.DictReader(result.stdout.splitlines()))
 
+    def test_candidates_by_cell(self):
+        results = (SQL/"results.sql").read_text()
+        query = "CREATE TEMP TABLE candidates AS" + results.split("CREATE TEMP TABLE candidates AS")[1].split(";")[0]
+        for cell in "abcdefgh":
+            with self.subTest(cell=cell):
+                rows = self.query(f"SET VARIABLE cell='{cell}'; CREATE TABLE issuable AS "
+                                  "SELECT * FROM (VALUES (0,2),(1,3)) t(w,collection_id);"
+                                  +query+"; SELECT collection_id FROM candidates ORDER BY 1;")
+                self.assertEqual([r["collection_id"] for r in rows], ["2","3"] if cell in "abc" else ["3"])
+
     def test_clock(self):
         rows = self.query("""
             SELECT hour_index(day_start(7)-1) h, hour_index(day_start(7)) h2,
@@ -48,11 +58,15 @@ class FunnelTest(unittest.TestCase):
            (1,0,day_start(14),10,9,0,NULL,0),(1,0,day_start(15),10,9,10,3,0),
            (2,0,0,3,7,5,NULL,99),
            (3,0,0,0,NULL,6,NULL,0),(3,0,0,2,NULL,6,NULL,0),
+           (5,0,0,3,7,1,NULL,0),(5,1,0,3,7,2,NULL,0),
+           (5,1,day_start(7),10,7,4,NULL,0),(5,1,day_start(7),10,7,4,NULL,9),
            (1,0,day_start(16),9,NULL,4,NULL,0),
            (1,0,day_start(17),10,9,5,NULL,0);
         """
         bucket = (SQL / "bucket.sql").read_text().replace("DROP TABLE segments;", "")
         histories = setup + sql + (SQL / "segments.sql").read_text() + bucket
+        self.assertEqual(self.query(histories+"SELECT missing FROM starts WHERE w=0 AND collection_id=5;"),
+                         [{"missing":"1"}])
         samples = self.query(histories+"""
             SELECT day, effective_cpu,active FROM (VALUES (0),(3),(4),(7),(11),(14),(15),(16),(17)) d(day)
             JOIN segments ON time<=day_start(day) AND until_time>day_start(day)
@@ -65,7 +79,7 @@ class FunnelTest(unittest.TestCase):
         """)
         self.assertEqual(float(warmup[0]["effective_cpu"]), 6)
         rows = self.query(histories+"""
-            SELECT collection_id,w,instance_hours,day_mask FROM exposure WHERE collection_id<>3 ORDER BY w;
+            SELECT collection_id,w,instance_hours,day_mask FROM exposure WHERE collection_id NOT IN (3,5) ORDER BY w;
         """)
         self.assertEqual({r["collection_id"] for r in rows},{"1"})
         self.assertEqual((int(rows[0]["instance_hours"]), int(rows[0]["day_mask"])),
@@ -80,7 +94,10 @@ class FunnelTest(unittest.TestCase):
             src = work / "processed/a"
             for table in ["instance_events", "collection_events"]:
                 (src / table).mkdir(parents=True)
+            for name in ("fetch.sh","droplist.sh"):
+                shutil.copyfile(runner.DATA/name,work/name)
             (work / "manifest.tsv").touch()
+            (src/"instance_events_recovered").mkdir()
             # Job 1 runs throughout. Job 2 loses its report after the issue.
             # Row 3 is an alloc set and row 4 is one of its child tasks.
             fixture = f"""
@@ -91,23 +108,40 @@ class FunnelTest(unittest.TestCase):
                       FROM range(1,5) r(id)
                       UNION ALL SELECT 2,0,day_start(14)+1,7,0,7,NULL,NULL,0)
                 TO '{src}/instance_events/instances.parquet';
+                COPY (SELECT 6 collection_id,0 collection_type,t AS time,k AS type,
+                      0 instance_index,7 machine_id,1 request_cpus,NULL::INT missing_type,
+                      0 alloc_collection_id FROM (VALUES (0,3),(day_start(10),6)) v(t,k))
+                TO '{src}/instance_events_recovered/instances.parquet';
                 COPY (SELECT id AS collection_id, (id=3)::INT AS collection_type,
                        0::BIGINT AS time, 0 AS type, 'u' AS "user",
                        'name' || id AS collection_logical_name, 999 AS parent_collection_id,
                        1 AS vertical_scaling, 116 AS priority,
                        CASE WHEN id=4 THEN 3 ELSE 0 END AS alloc_collection_id
-                      FROM range(1,5) r(id)) TO '{src}/collection_events/jobs.parquet';
+                      FROM range(1,5) r(id)
+                      UNION ALL SELECT 6,0,t,k,'u','short',0,1,116,0
+                      FROM (VALUES (0,3),(day_start(10),6)) v(t,k)) TO '{src}/collection_events/jobs.parquet';
             """
-            with patch.object(runner, "DATA", work):
+            with patch.object(runner, "DATA", work), patch.object(runner,"ROOT",work), patch.dict(os.environ,DUCKDB=CLI):
+                (work/".state").mkdir()
+                log = work/".state/gcd2019-recover.log"
+                with self.assertRaisesRegex(ValueError,"recovery incomplete"):
+                    runner.process("a",work,work/"out")
+                log.write_text("recover exit=0\n")
                 runner.execute(fixture, ":memory:", work, "a")
+                with self.assertRaisesRegex(ValueError,"recovery inventory"):
+                    runner.process("a",work,work/"out")
+                (work/"manifest.tsv").write_text(
+                    "a\tinstance_events\tinstances.parquet.gz\tfixture\t100\t5\n"
+                    "a\tinstance_events_recovered\tinstances.parquet.gz\tfixture\t100\t2\n")
                 runner.process("a", work, work / "out")
             with (work / "out/funnel.csv").open() as f:
                 stages = {r["stage"]: r["count"] for r in csv.DictReader(f)}
             self.assertEqual(float(stages["collection_type_1"]), 1)
-            self.assertEqual(float(stages["proxy_download_candidates"]), 2)
+            self.assertEqual(float(stages["proxy_day7_issuable"]), 3)
+            self.assertEqual(float(stages["proxy_download_candidates"]), 3)
             self.assertEqual(float(stages["day7_zero_request_tasks"]), 1)
             self.assertEqual(float(stages["day14_zero_request_tasks"]), 1)
-            self.assertEqual(float(stages["candidate_instance_events_rows"]), 3)
+            self.assertEqual(float(stages["candidate_instance_events_rows"]), 5)
             self.assertEqual(float(stages["proxy_day21_priority_116_119"]), 2)
             self.assertEqual(float(stages["proxy_day21_vertical_1"]), 2)
             # Distinct names, connected only through their absent parent.
@@ -116,6 +150,8 @@ class FunnelTest(unittest.TestCase):
             self.assertEqual(float(stages["proxy_day21_unrelated_supported"]), 0)
             self.assertEqual(float(stages["proxy_eligible_days7_28"]), 1)
             self.assertEqual(stages["observed_cpu_unit_hours_week_0"], "")
+            with (work/"out/candidate-exposure.csv").open() as f:
+                self.assertEqual(len(list(csv.DictReader(f))),4)
             candidates = work / "out/candidates.parquet"
             self.assertEqual(self.query(f"SELECT * FROM '{candidates}' ORDER BY 1;"),
-                             [{"collection_id":"1"}, {"collection_id":"2"}])
+                             [{"collection_id":"1"}, {"collection_id":"2"}, {"collection_id":"6"}])

@@ -5,7 +5,8 @@ from decimal import Decimal
 from math import ceil, hypot, sqrt
 from statistics import NormalDist, mean, stdev
 
-from trace import time_at
+from fractions import Fraction
+from trace import HOUR, time_at
 
 ENDPOINTS = ("Capacity reduction", "Excess shortfall frequency",
              "Volume (E − 1.10 P) / observed time", "Additional changes")
@@ -21,8 +22,15 @@ def dispersion(ledger):
             if row["issue"] != time_at(3) or row["disposition"] != "closed":
                 continue
             e, p = (row["issued_scores"][method] for method in ("E", "P"))
+            def volume(s):
+                if s.get("volume_cpu_us") is not None:
+                    return Fraction(s["volume_cpu_us"])/HOUR
+                return Fraction(str(s["v"]))
+            observed = (Fraction(p["observed_us"],HOUR) if p.get("observed_us") is not None
+                        else Fraction(str(p["time"])))
+            excess = (10*volume(e)-11*volume(p))/10
             values = ((p["r"] - e["r"], p["r"]), (e["hits"] - p["hits"], p["count"]),
-                      (e["v"] - 1.1*p["v"], p["time"]), (e["changes"] - p["changes"], 1))
+                      (excess, observed), (e["changes"] - p["changes"], 1))
             pairs.append((-row["audit"]["prior_exposure"], row["id"], values))
     if not pairs:
         raise ValueError("no paired pilot closures at day 28")
@@ -40,7 +48,7 @@ def ratio_dispersion(pairs):
         point = mean(x for x, _ in terms)/denom if denom else None
         # Paired ratio influence, in endpoint units per sampled collection.
         sd = stdev((a-point*b)/denom for a,b in terms) if denom and len(terms)>1 else None
-        estimates[name] = dict(point=point, sd=sd)
+        estimates[name] = dict(point=float(point) if point is not None else None, sd=sd)
     return estimates
 
 

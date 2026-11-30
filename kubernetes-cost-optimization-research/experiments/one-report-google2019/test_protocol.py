@@ -1,4 +1,6 @@
 """Exercise production entry points in a disposable synthetic project."""
+import base64
+import hashlib
 import csv
 import json
 import math
@@ -22,12 +24,13 @@ class PrecisionTest(unittest.TestCase):
             ledger = root/"ledger"
             with ledger.open("w") as f:
                 for ident, r in enumerate((1, 3)):
-                    p = dict(r=r, count=2, hits=1, v=0, time=1, changes=2)
-                    e = dict(p, r=1, changes=ident*2)
+                    p = dict(r=r, count=2, hits=1, v=1.13, time=1, changes=2)
+                    e = dict(p, r=1, v=1.243, changes=ident*2)
                     print(json.dumps(dict(cell="a", id=ident, audit=dict(prior_exposure=ident+1),
                                           issue=time_at(3), disposition="closed",
                                           issued_scores=dict(E=e,P=p))),file=f)
             pilot = dispersion(ledger)
+            self.assertEqual(pilot["endpoints"]["Volume (E − 1.10 P) / observed time"]["point"],0)
             cap = pilot["endpoints"]["Capacity reduction"]
             self.assertAlmostEqual(pilot["endpoints"]["Additional changes"]["sd"], math.sqrt(2))
             self.assertIsNone(pilot["trimmed_endpoints"]["Capacity reduction"]["sd"])
@@ -72,11 +75,15 @@ class ProtocolTest(unittest.TestCase):
                     self.assertEqual(result.returncode,0,result.stderr)
                 return result.stdout
 
+            for script in ("fetch_usage.sh","usage_provenance.py","verify_provenance","fetch.sh","droplist.sh"):
+                shutil.copy(EXPERIMENT.parents[1]/"data/google-clusterdata-2019/v3"/script,data/script)
             manifest = []
+            listings = {}
             for cell in "abcdefgh":
                 base = data/"processed"/cell
                 funnel = results/"funnel-local"/cell
                 funnel.mkdir(parents=True)
+                (funnel/"candidate-exposure.csv").write_text("w,us\n"+"".join(f"{w},6300000000\n" for w in range(4)))
                 (funnel/"funnel.csv").write_text(f"cell,stage,count\n{cell},proxy_eligible_days7_28,3\n")
                 # Three sparse recurrent jobs, observed for five minutes each day.
                 queries = {"collection_events": """SELECT i collection_id, 0 collection_type, 0 AS time,
@@ -98,13 +105,38 @@ class ProtocolTest(unittest.TestCase):
                     manifest.append([cell,table,"s.parquet.gz","fixture",1,count])
                 subprocess.run([CLI,"-batch","-bail"],input=";\n".join(sql)+";",text=True,
                                check=True,cwd=root,stdout=subprocess.DEVNULL)
+                raw = base/"s.parquet.gz"
+                projected = base/"instance_usage/s.parquet"
+                subprocess.run([CLI,"-c",f"""COPY (SELECT * EXCLUDE(avg_cpu),
+                    0 alloc_instance_index,{{'cpus':avg_cpu}} average_usage,{{'cpus':avg_cpu}} maximum_usage,
+                    {{'cpus':avg_cpu}} random_sample_usage FROM '{projected}'
+                    UNION ALL BY NAME SELECT 8 collection_id,0 collection_type,0 alloc_collection_id,
+                       1815000000000::BIGINT start_time,1815300000000::BIGINT end_time,
+                       {{'cpus':9.0}} average_usage) TO '{raw}' (FORMAT parquet)"""],check=True)
+                projected.unlink()
+                listing = [r[:5] for r in manifest if r[0]==cell and r[1]!="instance_usage"]
+                md5 = base64.b64encode(hashlib.md5(raw.read_bytes()).digest()).decode()
+                listing.append([cell,"instance_usage",raw.name,md5,raw.stat().st_size])
+                listings[cell] = base/"expected.tsv"
+                with listings[cell].open("w") as stream:
+                    csv.writer(stream,delimiter="\t").writerows(listing)
+            manifest = [r for r in manifest if r[1]!="instance_usage"]
             with (data/"manifest.tsv").open("w") as f:
                 csv.writer(f,delimiter="\t").writerows(manifest)
+            for cell,path in listings.items():
+                subprocess.run([sys.executable,"-B","-c",
+                    "import json,sys;from sql.duckdb.run import candidate_binding,EXPERIMENT;"
+                    "c=sys.argv[1];p=EXPERIMENT/'results/funnel-local'/c/'candidates.parquet';"
+                    "p.with_name('candidate-binding.json').write_text(json.dumps(candidate_binding(c,p)))",cell],
+                    cwd=exp,env=env,check=True)
+                subprocess.run([data/"fetch_usage.sh",cell,results/"funnel-local"/cell/"candidates.parquet",
+                                path,"--bucket",path.parent],check=True,env=env)
             log = state/"gcd2019-usage.log"
             log.write_text("done instance_usage b\n")
             cmd("full-audit","a",error="no instance_usage completion")
             cmd("pilot","a",error="passed.json")
             cmd("pilot","d",error="invalid choice")
+            cmd("freeze","--manifest","tagged.json","--input","tagged.rows",error="audited local")
             cmd("freeze",error="pilot-input.json")
             cmd("confirm",error="requires a protocol freeze")
             log.write_text("done instance_usage a b c d e f g h\n")
@@ -118,29 +150,65 @@ class ProtocolTest(unittest.TestCase):
             sql_path.write_text(original.replace(" AS proxy_us", "*0 AS proxy_us"))
             cmd("full-audit","a",error="coverage exceeds 100%")
             sql_path.write_text(original)
-            db = state/"funnel-local/a-resume/state.db"
-            db.parent.mkdir(parents=True)
-            subprocess.run([CLI,str(db),"-c","CREATE TABLE exposure AS SELECT i collection_id,w,"
-                            "2100000000::BIGINT running_us FROM range(1,4) t(i),range(4) r(w)"],
-                           check=True,stdout=subprocess.DEVNULL)
+            # A done marker with missing projection or missing receipt cannot certify the cell.
+            event = data/"processed/a/instance_events/s.parquet"
+            event.rename(event.with_suffix(".part"))
+            cmd("full-audit","a",error="candidate funnel provenance differs")
+            event.with_suffix(".part").rename(event)
+            original_event = event.read_bytes()
+            event.write_bytes(original_event+b"same manifest")
+            cmd("full-audit","a",error="candidate funnel provenance differs")
+            event.write_bytes(original_event)
+            ledger = data/"manifest.tsv"
+            before = ledger.read_bytes()
+            ledger.write_bytes(b"".join(line for line in before.splitlines(keepends=True)
+                                        if not line.startswith(b"a\tinstance_events\t")))
+            cmd("full-audit","a",error="candidate funnel provenance differs")
+            ledger.write_bytes(before)
+            preprocessor = data/"droplist.sh"
+            original_script = preprocessor.read_bytes()
+            preprocessor.write_bytes(original_script+b"\n")
+            cmd("full-audit","a",error="candidate funnel provenance differs")
+            preprocessor.write_bytes(original_script)
             for cell in "abcdefgh":
                 cmd("full-audit",cell)
             with (results/"extraction-audit-a/proxy-check.csv").open() as f:
                 self.assertEqual([row["difference_us"] for row in csv.DictReader(f)],["0"]*4)
+            snapshots = [state/json.loads((results/f"extraction-audit-{c}/passed.json").read_text())["snapshot"]
+                         for c in "bcdefgh"]
+            subprocess.run([sys.executable,"-B","run.py","--phase","confirm","--diagnostics-only",
+                            "--local-extraction",*snapshots,"--out",state/"diag"],cwd=exp,env=env,check=True)
+            self.assertEqual([p.name for p in (state/"diag").iterdir()],["diagnostics.json"])
+            diag = json.loads((state/"diag/diagnostics.json").read_text())["d"]
+            self.assertLess(diag["paired_cpu_share"],diag["candidate_paired_cpu_share"])
+            self.assertAlmostEqual(diag["raw_population_cpu_hours"]-diag["total_cpu_hours"],9/12)
             audit = results/"extraction-audit-a"
             snapshot = state/json.loads((audit/"passed.json").read_text())["snapshot"]
             (snapshot/"usage/extra.parquet").touch()
             cmd("pilot",error="audit hashes differ")
             (snapshot/"usage/extra.parquet").unlink()
+            reader = exp/"trace.py"
+            original_reader = reader.read_bytes()
+            reader.write_bytes(original_reader+b"\n")
+            cmd("pilot",error="audit hashes differ")
+            reader.write_bytes(original_reader)
             cmd("pilot")
             pilot = results/"pilot-a"
+            pilot_diag = json.loads((pilot/"diagnostics.json").read_text())["a"]
+            self.assertAlmostEqual(pilot_diag["raw_population_cpu_hours"], pilot_diag["total_cpu_hours"])
             self.assertEqual(cmd("precision"),(pilot/"precision.md").read_text())
             self.assertEqual(json.loads((pilot/"dispersion.json").read_text())["collections"],2)
+            for path in (exp/"policies.py",pilot/"ledger.ndjson",pilot/"issues.ndjson",
+                         exp/"sql/duckdb/extraction_audit.sql"):
+                before = path.read_bytes()
+                path.write_bytes(before+b"\n")
+                cmd("freeze",error="pilot inputs")
+                path.write_bytes(before)
             cmd("freeze")
             record = (results/"protocol-freeze.json").read_bytes()
             cmd("freeze",error="FileExistsError")
             self.assertEqual(record,(results/"protocol-freeze.json").read_bytes())
-            for path,marker in [(root/plan, "plan_sha256"), (exp/"sql/duckdb/clock.sql", "extraction_sql"),
+            for path,marker in [(root/plan, "pilot inputs"), (exp/"sql/duckdb/clock.sql", "pilot inputs"),
                                 (data/"manifest.tsv","manifest prefix")]:
                 before = path.read_bytes()
                 path.write_bytes(before.replace(b"fixture", b"changed", 1) if path.suffix==".tsv"
@@ -155,8 +223,13 @@ class ProtocolTest(unittest.TestCase):
                 f.write("h\tmachine_events\tnew-shard.gz\tfixture\t1\t1\n")
             cmd("confirm")
             summary = json.loads((results/"confirmation/summary.json").read_text())
+            comparisons = summary["comparisons"]
+            self.assertFalse(comparisons["P"]["pass_gates"])
+            self.assertEqual(comparisons["refresh"]["gate_status"],"not_reached")
+            self.assertIn("realized fits, controls, cells (five in confirmation), and week",
+                          (results/"confirmation/report.md").read_text())
             self.assertEqual(summary["development"],dict(b=3,c=3))
             self.assertEqual(set(summary["comparisons"]["P"]["totals"]),set("defgh"))
             with (exp/"policies.py").open("a") as f:
                 f.write("\n# fixture drift\n")
-            cmd("confirm",error="analysis_sha256")
+            cmd("confirm",error="pilot inputs")

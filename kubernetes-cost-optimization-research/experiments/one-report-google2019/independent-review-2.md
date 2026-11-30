@@ -45,3 +45,21 @@ At 600,000,000 µs the SQL civil hours for a–h were respectively 03, 02, 03, 0
 For §8, paired vectors stay together within each fixed cell; family resampling keeps family members together. Each draw recomputes cell ratios before equal-cell averaging. The two-row hand check produced capacity reduction 0.5, excess frequency 0, standardized volume contrast −0.08 and one additional change. The code uses two-sided capacity percentiles, one-sided 95% upper harms, the current comparator as denominator for freshness controls, and P as the denominator for descriptive capacity equivalence. The pilot projection uses paired ratio influence dispersion and equal cell weights. Its planned sample sizes remain event-based upper bounds subject to the population defects above.
 
 **Summary.** Restore the missing candidate histories, reconcile matured replay against audited windows, and bind the pilot to the exact analysis that produced it before freezing. The observed cell-a counts establish a need to recover inputs; the size and direction of any policy effect remain unknown.
+
+## Resolution
+
+1. Funnel and extraction combine finished base and recovered event shards after the recovery marker and inventory checks. A time-zero job finishing on day 10 reaches the cell-a candidate file in `test_download_filter_and_report`.
+2. Cell a joins b–c in retaining day-7 issuers. All eight cells retain day-14 issuers in `test_candidates_by_cell`.
+3. Close-time feedback stays causal. Matured replay uses final dispositions and reconciles accepted microseconds and CPU integrals by instance-week through day 28 in `test_maturation_retracts_overlap` and `test_snapshot_to_replay`.
+4. Pilot publication binds the plan, generating sources, passed audit, summary, dispersion, precision, ledger and journals. Freeze checks those hashes and recomputes ledger dispersion in `test_workflow`.
+5. The usage downloader verifies shard receipts, source listings and legacy projections against the old candidate filter. Candidate bindings cover event files, filters and manifest rows. `test_incremental_provenance_and_population` and `test_workflow` exercise resume and audit rejection.
+6. The maintainer’s worker rejects conversion failures. Its completion marker can still survive a failed rename or manifest append. Recovery and audit independently reject incomplete publication in `test_legacy_publication_failures_block_inventory` and `test_download_filter_and_report`.
+7. Confirmation scoring and freeze require audited local inputs. `test_manifest_population_and_sealed_cli` and `test_workflow` reject tagged confirmation.
+8. Per-shard daily totals include noncandidates and alloc strata before filtering. Diagnostics use the raw population and report the candidate-conditional share separately in `test_incremental_provenance_and_population` and `test_workflow`.
+9. Potentially top-level conflicting allocation ticks propagate unknown state into the common-request check. `test_asof_and_alloc` includes a mixed-membership tie beside a known running instance.
+10. Local confirmation diagnostics reconcile all seven snapshots against passed audit counts and exit before scoring in `test_workflow`.
+11. Null-end windows retain their source counts and disposition. A separate replay row count excludes them and reconciles to the spool in `test_snapshot_to_replay`.
+12. Ledger scores retain exact decimal shortfall integrals in CPU-microseconds. Rational arithmetic carries them through bootstrap and pilot margin comparisons in `test_inclusive_volume_margin` and `test_paired_ratio_influence_and_equal_cell_weights`.
+13. Fixed-sequence decisions distinguish pass, unmet point criterion, excess harm, inconclusive bounds and unreached gates. The report states what the intervals condition on. See `test_gate_decisions` and `test_workflow`.
+
+These checks use generated fixtures. Real-data recovery, regenerated candidates, verified usage and a new full audit precede a pilot or freeze.

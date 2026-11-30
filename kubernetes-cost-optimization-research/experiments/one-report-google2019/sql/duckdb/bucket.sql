@@ -5,7 +5,7 @@ SELECT w,collection_id,count(*) AS tasks,
        max(effective_cpu) FILTER (WHERE effective_cpu>=0) AS max_cpu,
        count(*) FILTER (WHERE active=1 AND effective_cpu=0) AS zero_tasks
 FROM segments JOIN weeks ON time<=hi AND until_time>hi
-WHERE active<>0 AND top_level AND w IN (0,1)
+WHERE active<>0 AND possible_top AND w IN (0,1)
 GROUP BY w,collection_id;
 
 -- Count the union of hours per instance without exploding to one row/hour.

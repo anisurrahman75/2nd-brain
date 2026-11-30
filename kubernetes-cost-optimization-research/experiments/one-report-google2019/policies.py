@@ -147,6 +147,8 @@ class Score:
     changes: int
     cost: float
     excess95: float
+    volume_cpu_us: str = None
+    observed_us: int = None
 
     @property
     def pair(self):
@@ -162,20 +164,32 @@ def score(sched,start,week,scale):
     ticks = tuple(tick_values[v] for v in sched)
     # The observed starting request and a carried value can be off-grid.
     changes = sum(a!=b for a,b in zip((Decimal(str(start))*10000,)+ticks,ticks))
-    r = v = 0.
+    r = 0.
+    excess_durations = {}
+    observed_us = 0
     hits = sum(Decimal(str(x))>requests[sched[h]] for (h,_),x in week.peaks.items())
     excess = []
     previous = None
     for i,(h,_,x,duration) in enumerate(week.pieces):
         segment = (week.measurements[i] if week.measurements else i, sched[h])
-        difference = float(Decimal(str(x))-requests[sched[h]])
-        v += max(0,difference)*duration
+        difference = Decimal(str(x))-requests[sched[h]]
+        micros = round(duration*HOUR)
+        observed_us += micros
+        if difference>0:
+            key = (x,sched[h])
+            excess_durations[key] = excess_durations.get(key,0) + micros
         r += sched[h]*duration
         if difference>0 and segment != previous:
-            excess.append(difference)
+            excess.append(float(difference))
         previous = segment
-    return Score(r,hits,len(week.peaks),v,week.exposure,changes,
-                 r/(float(scale)*week.exposure)+.005*changes, quantile(excess,.95) if excess else 0.)
+    volume_us = sum(((Fraction(str(cpu))-Fraction(requests[requested]))*micros
+                     for (cpu,requested),micros in excess_durations.items()),Fraction())
+    # Decimal inputs and integer microseconds give a terminating decimal integral.
+    with localcontext() as ctx:
+        ctx.prec = len(str(volume_us.numerator)) + 4*len(str(volume_us.denominator))
+        volume_text = str(Decimal(volume_us.numerator)/Decimal(volume_us.denominator))
+    return Score(r,hits,len(week.peaks),float(volume_us/HOUR),week.exposure,changes,
+                 r/(float(scale)*week.exposure)+.005*changes, quantile(excess,.95) if excess else 0., volume_text, observed_us)
 
 
 def frequency(value):

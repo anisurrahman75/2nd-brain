@@ -4,14 +4,47 @@ import csv
 import hashlib
 from decimal import Decimal
 import json
+import subprocess
 from pathlib import Path
 from datetime import datetime, timezone
 from tempfile import TemporaryDirectory
 
 if __package__:
-    from .run import DATA, EXPERIMENT, ROOT, ZONES, execute, quote, sql_file
+    from .run import DATA, EXPERIMENT, ROOT, ZONES, execute, quote, sql_file, shards_for, require_recovery, candidate_binding, check_event_shards
 else:
-    from run import DATA, EXPERIMENT, ROOT, ZONES, execute, quote, sql_file
+    from run import DATA, EXPERIMENT, ROOT, ZONES, execute, quote, sql_file, shards_for, require_recovery, candidate_binding, check_event_shards
+
+
+def manifest_rows(cell):
+    with (DATA/"manifest.tsv").open() as f:
+        return sorted(row for row in csv.reader(f, delimiter="\t")
+                      if row[:1] == [cell] and row[1] in
+                      ("collection_events", "instance_events", "instance_events_recovered", "instance_usage"))
+
+
+def inventory(work, cell, rows):
+    base = DATA/"processed"/cell
+    with (base/"source-inventory.tsv").open() as f:
+        listing = list(csv.reader(f,delimiter="\t"))
+    tables = ["collection_events","instance_events"]
+    if (base/"recovered_collections.parquet").exists() or (base/"instance_events_recovered").exists():
+        tables.append("instance_events_recovered")
+    for table in tables:
+        source_table = table.removesuffix("_recovered")
+        expected = sorted(r for r in listing if r[:2]==[cell,source_table])
+        observed = sorted([cell,source_table,*r[2:5]] for r in rows if r[1]==table)
+        if expected!=observed:
+            raise ValueError(f"incomplete source listing for {table}")
+        check_event_shards(base,cell,table,[r for r in rows if r[1]==table],work)
+
+
+def verify_provenance(cell):
+    base = DATA/"processed"/cell
+    candidates = EXPERIMENT/"results/funnel-local"/cell/"candidates.parquet"
+    if json.loads(candidates.with_name("candidate-binding.json").read_text())!=candidate_binding(cell,candidates):
+        raise ValueError("candidate funnel provenance differs")
+    return subprocess.check_output([DATA/"verify_provenance",cell,candidates,
+                    base/"source-inventory.tsv","--data",DATA],text=True).strip()
 
 
 def partition_inputs(work, cell, candidates, shards):
@@ -25,11 +58,11 @@ def partition_inputs(work, cell, candidates, shards):
         AND end_time<9223372036854775807;"""))
     # Bound simultaneous parquet writers and keep complete histories in one bucket.
     for table, paths, columns, predicate in (
-        ("events", sorted((DATA / "processed" / cell / "instance_events").glob("*.parquet")),
+        ("events", shards_for(DATA/"processed"/cell, "instance_events"),
          "collection_id,instance_index,time,type,machine_id,missing_type,request_cpus,alloc_collection_id",
          f"time >= 0 AND time < {event_stop}"),
         ("usage", shards,
-         "collection_id,instance_index,start_time,end_time,machine_id,avg_cpu AS cpu,sample_rate",
+         "collection_id,instance_index,start_time,end_time,machine_id,avg_cpu::DOUBLE AS cpu,sample_rate",
          "alloc_collection_id=0 AND start_time>=origin_us() AND start_time<day_start(28)+300000000"),
     ):
         for i in range(0, len(paths), 48):
@@ -72,12 +105,14 @@ def reduce_bucket(work, out, cell, bucket):
         ("instance", """SELECT collection_id,instance_index,time,
             CASE WHEN NOT top_level THEN 0 WHEN active=1 THEN 3 ELSE 0 END AS type,
             CASE WHEN active=1 THEN coalesce(nullif(machine,0),-1) END AS machine_id,
-            CASE WHEN top_level AND active=-1 THEN 1 END AS missing_type,
+            CASE WHEN possible_top AND active=-1 THEN 1 END AS missing_type,
             CASE WHEN top_level THEN coalesce(effective_cpu,-1) ELSE -1 END AS request_cpu
             FROM segments"""),
         ("usage", """SELECT collection_id,instance_index,machine_id,start_time,end_time,cpu,sample_rate,copies,
             CASE WHEN split_us>0 AND top_level AND effective_cpu>=0 THEN effective_cpu END AS request_cpu,
-            zero_us,unknown_us FROM checked"""),
+            zero_us,unknown_us,disposition,
+            (disposition='wrong_duration' AND end_time-start_time BETWEEN 1 AND 299999999
+             AND placed AND cpu>=0 AND isfinite(cpu)) AS shorter_valid FROM checked WHERE end_time IS NOT NULL"""),
         ("pieces", """SELECT w.collection_id,w.instance_index,w.machine_id,w.start_time,w.end_time,w.cpu,
             w.sample_rate,p.day,p.piece_start,p.piece_end,p.weight_us,p.request_cpu,w.disposition
             FROM pieces p JOIN checked w USING(collection_id,instance_index,window_id)"""),
@@ -107,7 +142,7 @@ def finish(work, out, audit, cell, shards, candidates, status):
 
     audit.mkdir(parents=True, exist_ok=True)
     for name, group, metrics in (
-        ("counts", "disposition", "unique_windows source_rows duplicate_rows unique_us split_us conservation_errors "
+        ("counts", "disposition", "unique_windows source_rows replay_rows duplicate_rows unique_us split_us conservation_errors "
          "positive_duration_windows asof_event_hits known_at_start any_unknown_windows any_zero_windows unknown_us zero_us"),
         ("days", "day", "running_us observed_us cpu_hours coverage_errors"),
     ):
@@ -142,8 +177,8 @@ def finish(work, out, audit, cell, shards, candidates, status):
                 for chunk in iter(lambda:src.read(1024*1024), b""):
                     h.update(chunk)
             rows = row_counts[str(path)]
-            writer.writerow([path.name,path.stat().st_size,h.hexdigest(),rows])
-            digest.update((path.name+":"+h.hexdigest()+"\n").encode())
+            writer.writerow([path.parent.name+"/"+path.name,path.stat().st_size,h.hexdigest(),rows])
+            digest.update((path.parent.name+"/"+path.name+":"+h.hexdigest()+"\n").encode())
     sources = hashlib.sha256()
     for name in ("extract.py","segments.sql","extract_cohort.sql","extraction_audit.sql","clock.sql","run.py","window_audit.sql"):
         sources.update(sql_file(name).encode())
@@ -184,7 +219,7 @@ def finish(work, out, audit, cell, shards, candidates, status):
     if manifest.exists():
         with manifest.open() as f:
             for line in f:
-                if line.startswith((f"{cell}\tinstance_events\t",f"{cell}\tcollection_events\t")):
+                if line.startswith((f"{cell}\tinstance_events\t",f"{cell}\tcollection_events\t",f"{cell}\tinstance_events_recovered\t")):
                     event_manifest.update(line.encode())
     n = counts.get("positive_duration_windows",0)
     metadata = dict(status=status, audit_utc=datetime.now(timezone.utc).isoformat(),
@@ -213,19 +248,23 @@ def main():
     audit = a.audit.resolve()
     if scratch not in out.parents or out.exists() or audit.exists():
         parser.error("use a fresh extraction directory under .state and a fresh audit directory")
+    require_recovery(DATA,a.cell,scratch/"gcd2019-recover.log")
     status = "partial"
     if a.completion_log:
         done = [line.split() for line in a.completion_log.read_text().splitlines()]
         if not any(row[:2]==["done","instance_usage"] and a.cell in row[2:] for row in done):
             parser.error("no instance_usage completion marker for this cell")
         status = "complete"
-    shards = sorted((DATA / "processed" / a.cell / "instance_usage").glob("*.parquet"))
+    shards = shards_for(DATA/"processed"/a.cell, "instance_usage")
     if not shards:
         parser.error("no finished usage shards")
     candidates = EXPERIMENT / "results/funnel-local" / a.cell / "candidates.parquet"
     out.mkdir(parents=True)
     with TemporaryDirectory(dir=scratch,prefix="extract-") as tmp:
         work = Path(tmp)
+        if status=="complete":
+            verify_provenance(a.cell)
+            inventory(work,a.cell,manifest_rows(a.cell))
         partition_inputs(work,a.cell,candidates,shards)
         reduce(work,out,a.cell)
         finish(work,out,audit,a.cell,shards,candidates,status)

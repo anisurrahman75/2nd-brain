@@ -17,7 +17,7 @@ from types import MappingProxyType
 
 from policies import (GRID, EPS, ZONES, Forecast, average, choose, external, score, shrink,
                       snap, track)
-from trace import frequency_hours, identities, initial, load_rows, time_at, week, matured_outcome
+from trace import HOUR, frequency_hours, identities, initial, load_rows, time_at, week, matured_outcome
 
 METHODS = ("P","E","E-fixedK","last-winner","refresh","matched","related","peer3",
            "matched-next","Q-grid","Q-cont","p95","p99","last-hour","Autopilot-style","VPA-style")
@@ -121,7 +121,7 @@ def score_hindsight(rec, prevrec, closed):
     for truth, old_vector, results in (
             (rec.actual, prevrec.outcome_vector, rec.result),
             (closed, prevrec.vector, rec.close_scores)):
-        if not results:
+        if not results or not old_vector:
             continue
         # Reservation and shortfall do not depend on the start, but changes do.
         candidates = {p:score(rec.forecast.schedule(p),prevrec.grid_ends[p],truth,rec.forecast.scale)
@@ -241,7 +241,7 @@ def replay(jobs, pilot=True, archive=None, issue_archive=None, manifest=None,
                     score_hindsight(rec, prev[i], closed)
                 if archive:
                     archive(t, cell, i, rec)
-                if not evaluable:
+                if not evaluable and not (t==2 and vector):
                     continue
                 rec.ends = {m:v[-1] for m,v in schedules.items()}
                 rec.grid_ends = {p:fc.schedule(p)[-1] for p in GRID}
@@ -256,7 +256,8 @@ def replay(jobs, pilot=True, archive=None, issue_archive=None, manifest=None,
                     rec.sched = {}
                 if vector:
                     today[i] = rec
-                rr.append((t,cell,i,rec))
+                if evaluable:
+                    rr.append((t,cell,i,rec))
             prev = today
         records.extend(rr)
     return pooled,records,coverage
@@ -289,7 +290,7 @@ def main(argv=None):
     g.add_argument("--local-extraction",nargs="+",type=Path,metavar="DIR")
     p.add_argument("--input-smoke",action="store_true",help="load records and reconstruct four weeks, then stop")
     p.add_argument("--smoke-collection",type=int,help="limit a local input smoke test to one collection")
-    p.add_argument("--manifest",type=Path,help="source counts by cell and kind, required for confirmation")
+    p.add_argument("--manifest",type=Path,help="source counts by cell and kind for tagged input diagnostics")
     p.add_argument("--diagnostics-only",action="store_true")
     p.add_argument("--pdt",action="store_true")
     p.add_argument("--full-hours",action="store_true")
@@ -312,9 +313,9 @@ def main(argv=None):
     audited_counts = {}
     from protocol import audited, verify_freeze
     if a.phase=="confirm" and scoring:
-        if a.input and not a.manifest:
-            p.error("tagged confirmation input requires a frozen export manifest")
-        freeze_sha256 = verify_freeze(a.manifest, a.input)
+        if not a.local_extraction or a.manifest:
+            raise ValueError("confirmation requires audited local snapshots")
+        freeze_sha256 = verify_freeze()
         if a.draws!=10000:
             p.error("confirmation requires the registered 10000 paired draws")
     local_cells = {}
@@ -327,7 +328,7 @@ def main(argv=None):
             p.error(f"unexpected or repeated local cell {cell}")
         if snapshot["status"]!="complete" and not a.input_smoke:
             p.error("partial snapshots require --input-smoke")
-        if scoring:
+        if scoring or a.diagnostics_only and a.phase=="confirm":
             _, audited_counts[cell] = audited(cell, directory)
         local_cells[cell] = directory
     def source():
@@ -352,7 +353,7 @@ def main(argv=None):
         for r in source():
             digest.update(json.dumps(r,sort_keys=True, separators=(",",":")).encode()+b"\n")
             yield r
-    manifest = json.loads(a.manifest.read_text()) if a.manifest else audited_counts
+    manifest = json.loads(a.manifest.read_text()) if a.manifest and not local_cells else audited_counts
     a.out.mkdir(parents=True, exist_ok=True)
     scratch_root = Path(__file__).resolve().parents[2]/".state" if local_cells else a.out
     with TemporaryDirectory(dir=scratch_root) as scratch:
@@ -378,6 +379,19 @@ def main(argv=None):
         def publish_diagnostics():
             diag=diagnostics(jobs.items_for,"a" if a.phase=="pilot" else "bcdefgh",a.phase=="pilot",
                              shorter=a.shorter,full_hours=a.full_hours,pdt=a.pdt)
+            for cell in local_cells:
+                if cell not in audited_counts:
+                    continue
+                import csv
+                from protocol import RESULTS
+                with (RESULTS/f"extraction-audit-{cell}/usage-population.csv").open() as f:
+                    population = list(csv.DictReader(f))
+                diag[cell]["raw_usage_population"] = population
+                cpu = sum(float(r["cpu_us"] or 0) for r in population
+                          if 21<=int(r["day"])<28 and r["allocation"]=="top_level" and r["collection_type"]=="0"
+                          and (a.phase!="pilot" or r["odd_id"]=="true"))/HOUR
+                diag[cell]["raw_population_cpu_hours"] = cpu
+                diag[cell]["paired_cpu_share"] = diag[cell]["paired_cpu_hours"]/cpu if cpu else None
             writejson(a.out/"diagnostics.json",diag)
             return {cell:values["audit_by_week"] for cell,values in diag.items()}
         if a.diagnostics_only:

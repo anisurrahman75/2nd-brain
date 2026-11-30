@@ -2,6 +2,8 @@
 from collections import Counter, defaultdict
 from dataclasses import asdict
 from statistics import mean
+from fractions import Fraction
+from trace import HOUR
 import hashlib
 import json
 import math
@@ -16,15 +18,22 @@ SEED = 20261124
 
 
 def paired_vector(a,b):
-    return (a.r,b.r,a.hits-b.hits,a.count,a.v,b.v,a.time,a.changes-b.changes,1)
+    def volume(s):
+        raw = getattr(s,"volume_cpu_us",None)
+        return Fraction(raw)/HOUR if raw is not None else Fraction(str(s.v))
+    observed = Fraction(a.observed_us,HOUR) if getattr(a,"observed_us",None) is not None else Fraction(str(a.time))
+    return (a.r,b.r,a.hits-b.hits,a.count,volume(a),volume(b),observed,a.changes-b.changes,1)
 
 
 def cell_stats(rows):
     if not rows:
         return (None,)*4
-    ra,rb,d,n,va,vb,h,changes,count,*denom = map(sum,zip(*rows))
+    columns = list(zip(*rows))
+    for index in (4,5):
+        columns[index] = [v if isinstance(v,Fraction) else Fraction(str(v)) for v in columns[index]]
+    ra,rb,d,n,va,vb,h,changes,count,*denom = map(sum,columns)
     base = denom[0] if denom else rb
-    return ((rb-ra)/base if base>0 else None,d/n,(va-1.1*vb)/h,changes/count)
+    return ((rb-ra)/base if base>0 else None,d/n,(10*va-11*vb)/(10*Fraction(str(h))),changes/count)
 
 
 def combine(cells):
@@ -37,6 +46,19 @@ def estimate(groups):
 
 def interval(values):
     return [quantile(values,.025),quantile(values,.975)]
+
+
+def gate_decision(point, interval, lower, upper, primary):
+    if interval is None:
+        return "inconclusive"
+    limits = (.01,0,1)
+    if any(x>limit for x,limit in zip(lower,limits)):
+        return "excess_harm"
+    if point<=0 or primary and point<.05:
+        return "point_criterion_unmet"
+    if interval[0]<=0 or any(x>limit for x,limit in zip(upper,limits)):
+        return "inconclusive"
+    return "passed"
 
 
 def compare(data, baseline, draws, method="E", denominator=None, family=False, fixed_cells=(), close_time=False):
@@ -71,20 +93,21 @@ def compare(data, baseline, draws, method="E", denominator=None, family=False, f
     axes=list(zip(*samples))
     ci=interval(axes[0]) if None not in axes[0] and point[0] is not None else None
     upper=[quantile(x,.95) if None not in x else None for x in axes[1:]]
-    enough=point[0] is not None and (baseline!="P" or point[0]>=.05)
+    lower=[quantile(x,.05) if None not in x else None for x in axes[1:]]
+    decision=gate_decision(point[0],ci,lower,upper,baseline=="P")
     individual=[(r[1]-r[0])/r[-1 if denominator else 1] for v in groups.values()
                 for r in v if r[-1 if denominator else 1]>0]
     return dict(reduction_interval=ci,point=point, upper=upper,
         undefined_draws=undefined,undefined_pooled_draws=axes[0].count(None),totals=totals,
-        gate_status="inconclusive" if ci is None else "evaluated",
-        pass_gates=bool(ci and enough and ci[0]>0 and all(a<=b for a,b in zip(upper,(.01,0,1)))),
+        gate_status=decision,lower_harm=lower,
+        pass_gates=decision=="passed",
         per_cell=per_cell,
         leave_out={c:estimate({k:v for k,v in groups.items() if k!=c}) for c in groups if len(groups)>1},
         equal_collection_n=len(individual),equal_collection=mean(individual) if individual else None)
 
 
 def writejson(path,obj):
-    path.write_text(json.dumps(obj,indent=2,sort_keys=True)+"\n")
+    path.write_text(json.dumps(obj,indent=2,sort_keys=True,default=float)+"\n")
 
 
 def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, development=None, variants=None, input_audit=None, journals=None):
@@ -119,6 +142,8 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
     formal = True
     for m,values in results.items():
         values["gate_reached"]=formal
+        if not formal:
+            values.update(gate_status="not_reached",pass_gates=False)
         formal &= values["pass_gates"]
     common["code_sha256"] = {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in Path(__file__).parent.glob("*.py")}
     key = lambda k: sum(r.metrics.get(k,0) for c,i,r in data)
@@ -164,6 +189,7 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
       ("Selection",f"distinct schedules per job {[(i,r.metrics['distinct']) for c,i,r in data]}; crossings {key('crossings')}; cost rank reversals {key('rank_reversals')}; E fallback {key('E_fallback')}/{len(data)}"),
       ("E differs (fraction)",str(ratios)),
       ("Reservation",f"E/P reduction {percent(effects['point'][0])}; 95% bounds {ci}; approximate MDE {percent(mde)}; target 5%"),
+      ("Fixed-sequence decisions",", ".join(f"{m}: {v['gate_status']}" for m,v in results.items())),
       ("Harms",f"frequency excess, V_E−1.10 V_P per h, changes: {effects['point'][1:]}; one-sided bounds {effects['upper']}; limits .01, 0, 1"),
       ("Concentration",f"largest decile contributed {top:.7f} of {tot:.7f} units change; reductions and harms after exclusion {subset and subset['point']}"),
       ("Matching",f"unrelated support {len(dists)}/{len(data)}; counts by (cell, donor) {dict(donors)}; squared distances {[round(d,4) for c,j,d in dists]}")]
@@ -172,7 +198,7 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
         for m,s in r.result.items():
             rows.append(dict(cell=c,id=i,model=m,score=asdict(s),
                              close_time_score=asdict(r.close_scores[m]) if m in r.close_scores else None))
-    (out/"report.md").write_text("# "+title+"\n\n| Pilot output | Value |\n|---|---|\n"+
+    (out/"report.md").write_text("# "+title+"\n\nIntervals condition on the realized fits, controls, cells (five in confirmation), and week.\n\n| Pilot output | Value |\n|---|---|\n"+
         "".join(f"| {a} | {b} |\n" for a,b in sections))
     writejson(out/"summary.json",dict(**common,pooled=p,comparisons=results,metrics=rows,
         development=development,variants=variants,secondary=secondary,supported=supported,

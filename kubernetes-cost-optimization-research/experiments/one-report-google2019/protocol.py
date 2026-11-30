@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 from precision import dispersion, projection
 from sql.duckdb import extract
+from sql.duckdb.extract import manifest_rows, inventory, verify_provenance
 from sql.duckdb.run import DATA, EXPERIMENT, ROOT, ZONES, execute, quote
 from stats import writejson
 
@@ -36,42 +37,15 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def manifest_rows(cell):
-    with (DATA/"manifest.tsv").open() as f:
-        return sorted(row for row in csv.reader(f, delimiter="\t")
-                      if row[:1] == [cell] and row[1] in
-                      ("collection_events", "instance_events", "instance_usage"))
-
-
-def inventory(work, cell, rows):
-    for table in ("collection_events", "instance_events", "instance_usage"):
-        names = [(r[2].removesuffix(".gz"), int(r[5])) for r in rows if r[1]==table]
-        path = DATA/"processed"/cell/table
-        if not names or len(dict(names))!=len(names) or any(path.glob("*.part")):
-            raise ValueError(f"incomplete or duplicate manifest entries for {cell}/{table}")
-        sql = f"""COPY (SELECT file_name,num_rows FROM parquet_file_metadata(
-            {quote(path/'*.parquet')})) TO '/dev/stdout' (FORMAT csv, HEADER false)"""
-        actual = {Path(p).name: int(n) for p,n in csv.reader(
-            execute(sql, ":memory:", work, cell).splitlines())}
-        if actual != dict(names):
-            raise ValueError(f"{cell}/{table} shard inventory differs from downloader manifest")
-
-
 def extraction_sources():
     directory = EXPERIMENT/"sql/duckdb"
-    return hashes(directory, [*directory.glob("*.sql"), *directory.glob("*.py")])
+    return hashes(EXPERIMENT, [*directory.glob("*.sql"), *directory.glob("*.py"),
+                               *(EXPERIMENT/name for name in ("protocol.py","local_rows.py","spool.py","trace.py"))])
 
 
 def check_saved_exposure(cell, work, audit, candidates):
-    # Cell a retained the candidate funnel database. Use read-only attachment.
-    database = SCRATCH/f"funnel-local/{cell}-resume/state.db"
-    if not database.exists():
-        return
-    execute(f"""ATTACH {quote(database)} AS funnel (READ_ONLY);
-        COPY (WITH expected AS (
-            SELECT w,sum(running_us) us FROM funnel.exposure
-            SEMI JOIN read_parquet({quote(candidates)}) USING(collection_id) GROUP BY w
-        ), measured AS (
+    expected = candidates.with_name("candidate-exposure.csv")
+    execute(f"""COPY (WITH expected AS (FROM read_csv_auto({quote(expected)})), measured AS (
             SELECT day//7 w,sum(running_us::HUGEINT) us FROM read_csv_auto({quote(audit/'days.csv')})
             GROUP BY 1
         ) SELECT weeks.w,coalesce(e.us,0) funnel_us,coalesce(m.us,0) extraction_us,
@@ -83,6 +57,46 @@ def check_saved_exposure(cell, work, audit, candidates):
             raise ValueError("weekly running exposure differs from saved candidate funnel")
 
 
+def reconcile_matured(work, out, audit, cell):
+    from contextlib import closing
+    from decimal import Decimal
+    from local_rows import local_rows
+    from spool import Spool
+    from trace import HOUR, week
+    stream = Spool(work/"reconcile.db", local_rows(out,cell,work))
+    totals = work/"reader.csv"
+    with closing(stream.db), totals.open("w") as f:
+        expected = read(audit/"snapshot.json")["counts"].get("replay_rows",0)
+        loaded, = stream.db.execute("SELECT count(*) FROM records WHERE kind='usage'").fetchone()
+        if expected!=loaded:
+            raise ValueError("replay usage inventory differs from extraction")
+        writer = csv.writer(f)
+        writer.writerow(("collection_id","instance_index","w","duration","integral"))
+        measured_ids = {i for i, in stream.db.execute(
+            "SELECT DISTINCT id FROM records WHERE cell=? AND kind='usage'", (cell,))}
+        for (_,ident),job in stream.items_for(cell, include=measured_ids.__contains__):
+            for w in range(4):
+                values = {}
+                for _,inst,cpu,hours in week(job,w,matured=True).pieces:
+                    duration = round(hours*HOUR)
+                    row = values.setdefault(inst,[0,Decimal(0)])
+                    row[0] += duration
+                    row[1] += cpu*duration
+                writer.writerows((ident,inst,w,*v) for inst,v in values.items())
+    execute(f"""COPY (WITH expected AS (
+        SELECT collection_id,instance_index,day//7 w,sum(weight_us) duration,sum(cpu*weight_us) integral
+        FROM read_parquet({quote(out/'pieces/*.parquet')}) WHERE disposition='accepted' AND day BETWEEN 0 AND 27
+        GROUP BY ALL), actual AS (FROM read_csv({quote(totals)},header=true,columns={{
+        'collection_id':'BIGINT','instance_index':'BIGINT','w':'INT','duration':'BIGINT','integral':'DOUBLE'}}))
+        SELECT count(*) instance_weeks,count(*) FILTER (WHERE a.duration IS DISTINCT FROM e.duration OR
+            abs(a.integral-e.integral)>1e-12*greatest(abs(e.integral),1e-300)) differences
+        FROM actual a FULL JOIN expected e USING(collection_id,instance_index,w))
+        TO {quote(audit/'matured-check.csv')} (FORMAT csv,HEADER)""",":memory:",work,cell)
+    with (audit/"matured-check.csv").open() as f:
+        if int(next(csv.DictReader(f))["differences"]):
+            raise ValueError("matured reader differs from audited instance-week integrals")
+
+
 def replay_files(snapshot):
     return [snapshot/"snapshot.json", snapshot/"collection.parquet",
             *snapshot.glob("usage/*.parquet"), *snapshot.glob("instance/*.parquet")]
@@ -92,6 +106,7 @@ def full_audit(cell, log):
     if not any(line[:2]==["done", "instance_usage"] and cell in line[2:]
                for line in map(str.split, log.read_text().splitlines())):
         raise ValueError(f"no instance_usage completion marker for cell {cell}")
+    extract.require_recovery(DATA,cell,SCRATCH/"gcd2019-recover.log")
     dest = RESULTS/f"extraction-audit-{cell}"
     if dest.exists():
         raise FileExistsError(dest)
@@ -103,13 +118,19 @@ def full_audit(cell, log):
         audit = Path(stage)/"audit"
         out = work/"snapshot"
         rows = manifest_rows(cell)
+        receipts = verify_provenance(cell)
         inventory(work, cell, rows)
-        shards = sorted((DATA/"processed"/cell/"instance_usage").glob("*.parquet"))
+        shards = extract.shards_for(DATA/"processed"/cell,"instance_usage")
         extract.partition_inputs(work, cell, candidates, shards)
         extract.reduce(work, out, cell)
         extract.finish(work, out, audit, cell, shards, candidates, "complete")
+        execute(f"""COPY (SELECT day,collection_type,allocation,candidate,odd_id,sum(observed_us) observed_us,
+                 sum(measured_cpu_us) measured_cpu_us,sum(cpu_us) cpu_us
+                 FROM read_parquet({quote(DATA/'processed'/cell/'usage_population/*.parquet')}) GROUP BY ALL
+                 ORDER BY ALL) TO {quote(audit/'usage-population.csv')} (FORMAT csv,HEADER);""",":memory:",work,cell)
+        reconcile_matured(work,out,audit,cell)
         check_saved_exposure(cell, work, audit, candidates)
-        if manifest_rows(cell) != rows:
+        if manifest_rows(cell) != rows or verify_provenance(cell)!=receipts:
             raise ValueError("cell input manifest changed during extraction")
         with (audit/"input-manifest.tsv").open("w") as f:
             csv.writer(f, delimiter="\t", lineterminator="\n").writerows(rows)
@@ -118,9 +139,9 @@ def full_audit(cell, log):
             path = out/("collection.parquet" if kind=="collection" else "instance/*.parquet")
             counts[kind] = int(execute(f"SELECT sum(num_rows) FROM parquet_file_metadata({quote(path)})",
                                        ":memory:", work, cell))
-        counts["usage"] = read(audit/"snapshot.json")["counts"]["source_rows"]
+        counts["usage"] = read(audit/"snapshot.json")["counts"].get("replay_rows",0)
         saved = SCRATCH/f"{work.name}-snapshot"
-        writejson(audit/"passed.json", dict(cell=cell, snapshot=saved.name, counts=counts,
+        writejson(audit/"passed.json", dict(cell=cell, snapshot=saved.name, counts=counts, provenance_sha256=receipts,
                   extraction_sha256=extraction_sources(),
                   files=hashes(out, replay_files(out)), evidence=hashes(audit, audit.iterdir())))
         out.rename(saved)
@@ -135,6 +156,8 @@ def full_audit(cell, log):
 def audited(cell, directory=None):
     audit = RESULTS/f"extraction-audit-{cell}"
     passed = read(audit/"passed.json")
+    if verify_provenance(cell)!=passed["provenance_sha256"]:
+        raise ValueError("audited shard provenance changed")
     path = SCRATCH/passed["snapshot"]
     if directory is not None and path.resolve()!=directory.resolve():
         raise ValueError(f"snapshot differs from passed audit for {cell}")
@@ -147,6 +170,19 @@ def audited(cell, directory=None):
     return path, passed["counts"]
 
 
+def pilot_sources():
+    scripts = [p for p in EXPERIMENT.glob("*.py") if not p.name.startswith("test_")]
+    scripts += list((EXPERIMENT/"sql").rglob("*.py")) + list((EXPERIMENT/"sql").rglob("*.sql"))
+    scripts += [DATA/name for name in ("fetch.sh","droplist.sh","fetch_usage.sh","usage_provenance.py","verify_provenance")]
+    return hashes(ROOT,[PLAN,*scripts,RESULTS/"extraction-audit-a/passed.json"])
+
+
+def pilot_outputs(out):
+    journals = read(out/"summary.json")["journals"]
+    return hashes(out,[out/name for name in ("ledger.ndjson","summary.json","dispersion.json","precision.md",
+                                             journals["issues"],journals["closes"])])
+
+
 def pilot(cell):
     from run import main as replay_main
     if cell!="a":
@@ -157,10 +193,13 @@ def pilot(cell):
     snapshot = SCRATCH/read(RESULTS/"extraction-audit-a/passed.json")["snapshot"]
     with TemporaryDirectory(dir=RESULTS, prefix=".pilot-") as tmp:
         out = Path(tmp)/"pilot"
+        sources = pilot_sources()
         replay_main(["--local-extraction", str(snapshot), "--out", str(out)])
         writejson(out/"dispersion.json", dispersion(out/"ledger.ndjson"))
         (out/"precision.md").write_text(projection(read(out/"dispersion.json"), RESULTS/"funnel-local"))
-        writejson(out/"pilot-input.json", {"audit_sha256": digest(RESULTS/"extraction-audit-a/passed.json")})
+        if sources != pilot_sources():
+            raise ValueError("pilot inputs changed during replay")
+        writejson(out/"pilot-input.json",dict(sources=sources,outputs=pilot_outputs(out)))
         out.rename(dest)
     return dest
 
@@ -173,14 +212,18 @@ def source_manifest_prefix(length=None):
     return dict(bytes=end, sha256=sha256(contents[:end]).hexdigest())
 
 
-def freeze_inputs(export_manifest=None, export_files=None):
+def freeze_inputs():
     plan = PLAN.read_text()
     register = plan.split("## 2. Protocol register\n",1)[1].split("\n## 3.",1)[0].strip()
     cohort = plan.split("## 3. Google extraction and audit gate\n",1)[1].split("\n## 4.",1)[0].strip()
     pilot_dir = RESULTS/"pilot-a"
     audit = RESULTS/"extraction-audit-a"
-    if read(pilot_dir/"pilot-input.json")["audit_sha256"] != digest(audit/"passed.json"):
-        raise ValueError("pilot and full audit differ")
+    binding = read(pilot_dir/"pilot-input.json")
+    if binding["sources"]!=pilot_sources() or binding["outputs"]!=pilot_outputs(pilot_dir):
+        raise ValueError("pilot inputs or outputs changed; repeat pilot")
+    audited("a")
+    if dispersion(pilot_dir/"ledger.ndjson")!=read(pilot_dir/"dispersion.json"):
+        raise ValueError("pilot dispersion differs from ledger")
     sql = {str(p.relative_to(EXPERIMENT)): p.read_text() for p in (EXPERIMENT/"sql").rglob("*.sql")}
     scripts = [p for p in EXPERIMENT.glob("*.py") if not p.name.startswith("test_")]
     scripts.extend((EXPERIMENT/"sql").rglob("*.py"))
@@ -191,13 +234,13 @@ def freeze_inputs(export_manifest=None, export_files=None):
             raise ValueError("pilot source manifest changed")
     evidence = [pilot_dir/n for n in ("summary.json","dispersion.json","precision.md","pilot-input.json")]
     evidence += [RESULTS/"funnel-local"/c/"funnel.csv" for c in "defgh"]
-    evidence += [RESULTS/"funnel-local"/c/"candidates.parquet" for c in ZONES]
+    evidence += [RESULTS/"funnel-local"/c/name for c in ZONES
+                 for name in ("candidates.parquet","candidate-binding.json","candidate-exposure.csv")]
     evidence += [audit/"passed.json", audit/"input-manifest.tsv"]
     return dict(register=register, cohort=cohort, plan_sha256=digest(PLAN), assignment=ASSIGNMENT,
                 extraction_sql=sql, analysis_sha256=hashes(EXPERIMENT,scripts),
                 evidence_sha256=hashes(RESULTS,evidence), input_manifest_sha256=digest(audit/"input-manifest.tsv"),
-                export_shards_sha256=[digest(path) for path in export_files or []],
-                export_manifest_sha256=digest(export_manifest) if export_manifest else None,
+                confirmation_format="audited-local",
                 revision=subprocess.check_output(["git","rev-parse","HEAD"],cwd=EXPERIMENT,text=True).strip())
 
 
@@ -209,9 +252,9 @@ def freeze(export_manifest, export_files):
     dest = RESULTS/"protocol-freeze.json"
     if dest.exists():
         raise FileExistsError(dest)
-    if bool(export_manifest) != bool(export_files):
-        raise ValueError("tagged export freeze requires both --manifest and --input")
-    record = freeze_inputs(export_manifest, export_files)
+    if export_manifest or export_files:
+        raise ValueError("confirmation requires audited local snapshots")
+    record = freeze_inputs()
     record["downloader_manifest"] = source_manifest_prefix()
     record.update(frozen_utc=datetime.now(timezone.utc).isoformat(),
                   dirty=bool(subprocess.check_output(["git","status","--porcelain"],cwd=EXPERIMENT)))
@@ -222,7 +265,7 @@ def freeze(export_manifest, export_files):
     return dest
 
 
-def verify_freeze(export_manifest=None, export_files=None):
+def verify_freeze():
     path = RESULTS/"protocol-freeze.json"
     if not path.is_file():
         raise ValueError("confirmation requires a protocol freeze")
@@ -233,7 +276,7 @@ def verify_freeze(export_manifest=None, export_files=None):
     manifest = record["downloader_manifest"]
     if source_manifest_prefix(manifest["bytes"]) != manifest:
         raise ValueError("frozen downloader manifest prefix changed")
-    for key,value in freeze_inputs(export_manifest, export_files).items():
+    for key,value in freeze_inputs().items():
         if record.get(key)!=value:
             raise ValueError(f"protocol freeze mismatch: {key}")
     return envelope["sha256"]
@@ -262,8 +305,8 @@ def main(argv=None):
     commands.add_parser("pilot").add_argument("cell",choices=["a"],default="a",nargs="?")
     commands.add_parser("precision")
     lock = commands.add_parser("freeze")
-    lock.add_argument("--input", type=Path, nargs="+", help="tagged b–h export shards in replay order")
-    lock.add_argument("--manifest",type=Path, help="pin the counts manifest for a tagged export confirmation")
+    lock.add_argument("--input", type=Path, nargs="+", help=argparse.SUPPRESS)
+    lock.add_argument("--manifest",type=Path, help=argparse.SUPPRESS)
     commands.add_parser("confirm")
     args = parser.parse_args(argv)
     if args.command=="full-audit":

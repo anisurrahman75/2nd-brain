@@ -14,10 +14,16 @@ def local_rows(directory, cell, scratch, collection=None):
         "instance": "instance_index,machine_id,time,type,missing_type,request_cpu",
         "usage": "instance_index,machine_id,start_time,end_time,cpu,sample_rate,request_cpu,zero_us,unknown_us",
     }
+    metadata = json.loads((directory/"snapshot.json").read_text())
+    legacy_partial = metadata["status"]=="partial" and "replay_rows" not in metadata["counts"]
+    if not legacy_partial:
+        projection["usage"] += ",disposition,shorter_valid"
     cli = os.getenv("DUCKDB", Path(__file__).resolve().parents[2] / ".state/bin/duckdb")
     for kind, fields in projection.items():
         path = directory / ("collection.parquet" if kind=="collection" else f"{kind}/*.parquet")
         predicate = "" if collection is None else f"WHERE collection_id={int(collection)}"
+        if kind=="usage" and legacy_partial:
+            predicate += (" AND " if predicate else "WHERE ") + "end_time IS NOT NULL"
         copies = ",copies" if kind=="usage" else ""
         fields = ",".join(f'"{col}"' for col in fields.split(","))
         sql = f"""SET threads=6; SET memory_limit='12GB'; SET temp_directory={quote(scratch/'spill')};

@@ -17,11 +17,15 @@ class StoredJob(Job):
         usage = self.db.execute("select distinct instance from records where cell=? and id=? and kind='usage'",self.key)
         return self.events.keys() | {i for i, in usage}
 
-    def readings(self, instance, after, through):
+    def readings(self, instance, after, through, matured=False, shorter=False):
         rows = self.db.execute("""select payload from records where cell=? and id=?
             and kind='usage' and instance=? and finish>? and finish<=?""",
                                (*self.key, instance, after, through))
-        counts = Counter(usage_window(json.loads(payload,parse_float=Decimal)) for payload, in rows)
+        fields = (json.loads(payload,parse_float=Decimal) for payload, in rows)
+        if matured:
+            fields = (p for p in fields if p.get("disposition","accepted")=="accepted"
+                      or shorter and p.get("shorter_valid"))
+        counts = Counter(usage_window(p) for p in fields)
         self.multiplicities = {(instance,r):n for r,n in counts.items() if n>1}
         return counts.keys()
 

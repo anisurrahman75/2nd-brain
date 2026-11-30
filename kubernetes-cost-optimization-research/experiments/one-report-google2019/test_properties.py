@@ -258,7 +258,7 @@ class ReviewProperties(unittest.TestCase):
         self.assertEqual(target['issues'][3]['distinct'],1)
         self.assertEqual((target['weeks'][3]['instance_hours'],target['weeks'][3]['observed_us']),(7,7*HOUR//2))
         self.assertEqual(d['paired_job_share'],.5)
-        self.assertAlmostEqual(d['paired_cpu_share'],.25)
+        self.assertAlmostEqual(d['candidate_paired_cpu_share'],.25)
         issues=[]
         replay(load_rows(raw),issue_archive=issues.append)
         abstention=next(e for e in issues if e['id']==3 and e['issue']==time_at(3))
@@ -405,7 +405,7 @@ class ReviewProperties(unittest.TestCase):
             diagnostics=json.loads((sealed/'diagnostics.json').read_text())
             self.assertEqual(diagnostics['c']['development_eligible'],4)
             scored=root/'scored'
-            with patch("protocol.RESULTS", root), self.assertRaisesRegex(ValueError, "protocol freeze"):
+            with patch("protocol.RESULTS", root), self.assertRaisesRegex(ValueError, "audited local"):
                 invoke(scored)
             counts['c']['usage']+=1
             manifest.write_text(json.dumps(counts))

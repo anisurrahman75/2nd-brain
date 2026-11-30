@@ -2,6 +2,7 @@
 import argparse
 import csv
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -25,14 +26,51 @@ def quote(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def shards_for(base, table):
+    supplement = {"instance_events": "_recovered", "instance_usage": "_extra"}[table]
+    return sorted(p for suffix in ("", supplement)
+                  for p in (base/(table + suffix)).glob("*.parquet"))
+
+
+def check_event_shards(base, cell, table, rows, work):
+    expected = {r[2].removesuffix(".gz"): int(r[5]) for r in rows}
+    files = sorted((base/table).glob("*.parquet"))
+    if not expected or len(rows)!=len(expected) or expected.keys()!={p.name for p in files}:
+        raise ValueError(f"incomplete or duplicate manifest entries for {cell}/{table}")
+    sql = f"""COPY (SELECT file_name,num_rows FROM parquet_file_metadata(
+        {quote(base/table/'*.parquet')})) TO '/dev/stdout' (FORMAT csv, HEADER false)"""
+    actual = {Path(p).name:int(n) for p,n in csv.reader(execute(sql,":memory:",work,cell).splitlines())}
+    if actual!=expected:
+        raise ValueError(f"{cell}/{table} shard inventory differs from downloader manifest")
+
+
+def require_recovery(data, cell, log):
+    base = data/"processed"/cell
+    if (base/"short_collections.v1.parquet").exists() or (base/"recovered_collections.parquet").exists() or (base/"instance_events_recovered").exists():
+        last = log.read_text().rstrip().rsplit("\n",1)[-1] if log.is_file() else ""
+        if not last.endswith("recover exit=0"):
+            raise ValueError(f"event recovery incomplete for {cell}")
+        with (data/"manifest.tsv").open() as f:
+            rows = [r for r in csv.reader(f,delimiter="\t") if r[:1]==[cell]]
+        original = [r for r in rows if r[1]=="instance_events"]
+        recovered = [r for r in rows if r[1]=="instance_events_recovered"]
+        if not original or sorted(r[2:5] for r in original)!=sorted(r[2:5] for r in recovered):
+            raise ValueError(f"incomplete recovery inventory for {cell}")
+        for table, entries in (("instance_events",original),("instance_events_recovered",recovered)):
+            check_event_shards(base,cell,table,entries,log.parent)
+
+
 def execute(sql, db, work, cell):
     base = DATA / "processed" / cell
+    patterns = [base/"instance_events/*.parquet"]
+    if next((base/"instance_events_recovered").glob("*.parquet"),None):
+        patterns.append(base/"instance_events_recovered/*.parquet")
     header = f"""
     SET memory_limit='12GB';
     SET threads=6;
     SET preserve_insertion_order=false;
     SET temp_directory={quote(work / 'spill')};
-    SET VARIABLE instances={quote(base / 'instance_events/*.parquet')};
+    SET VARIABLE instances=[{",".join(map(quote,patterns))}];
     SET VARIABLE collections={quote(base / 'collection_events/*.parquet')};
     SET VARIABLE cell={quote(cell)};
     """
@@ -45,7 +83,7 @@ def execute(sql, db, work, cell):
 def partition(cell, work, run):
     # Close all Parquet writers between batches. A single cell can have
     # thousands of shards and v1.2.2 retains writer buffers outside its limit.
-    shards = sorted((DATA / "processed" / cell / "instance_events").glob("*.parquet"))
+    shards = shards_for(DATA/"processed"/cell, "instance_events")
     for i in range(0, len(shards), 48):
         files = ",".join(map(quote, shards[i:i+48]))
         directory = work / "parts" / str(i)
@@ -76,6 +114,36 @@ def reduce_parts(cell, work, out):
     finish_cell(cell, work, out, run)
 
 
+def file_sha256(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024*1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def candidate_binding(cell,candidates):
+    sources = hashlib.sha256()
+    for source in sorted(HERE/name for name in ("run.py","clock.sql","partition.sql","setup.sql","segments.sql",
+                                                "bucket.sql","families.sql","improve.sql","results.sql")):
+        sources.update(source.read_bytes())
+    manifest = hashlib.sha256()
+    with (DATA / "manifest.tsv").open() as f:
+        rows = sorted(line for line in f if line.split("\t")[:2] in
+                      ([cell, "collection_events"], [cell, "instance_events"], [cell,"instance_events_recovered"]))
+    manifest.update("".join(rows).encode())
+    base = DATA/"processed"/cell
+    filters = {p.name:hashlib.sha256(p.read_bytes()).hexdigest()
+               for p in (base/name for name in ("short_collections.parquet","short_collections.v1.parquet",
+                                                  "recovered_collections.parquet")) if p.exists()}
+    events = {str(p.relative_to(base)): file_sha256(p)
+              for table in ("collection_events","instance_events","instance_events_recovered")
+              for p in sorted((base/table).glob("*.parquet"))}
+    preprocessing = {name:file_sha256(DATA/name) for name in ("fetch.sh","droplist.sh")}
+    return dict(cell=cell, event_shards=events, preprocessing=preprocessing, exposure=file_sha256(candidates.with_name("candidate-exposure.csv")), candidates=hashlib.sha256(candidates.read_bytes()).hexdigest(),
+                sources=sources.hexdigest(), event_manifest=manifest.hexdigest(), filters=filters)
+
+
 def finish_cell(cell, work, out, run):
     # Each productive iteration crosses at least one new edge along a
     # shortest path. |V| iterations suffice, including the final empty round.
@@ -95,23 +163,24 @@ def finish_cell(cell, work, out, run):
     if n != float(expected["count"]):
         raise RuntimeError("candidate count mismatch")
     local = run(f"SELECT local_clock(origin_us(),{quote(ZONES[cell])});")
-    sources = hashlib.sha256()
-    for source in sorted([*HERE.glob("*.sql"), HERE / "run.py"]):
-        sources.update(source.read_bytes())
-    manifest = hashlib.sha256()
-    with (DATA / "manifest.tsv").open() as f:
-        rows = sorted(line for line in f if line.split("\t")[:2] in
-                      ([cell, "collection_events"], [cell, "instance_events"]))
-    manifest.update("".join(rows).encode())
+    exposure = work/"candidate-exposure.csv"
+    run(f"""COPY (WITH totals AS (
+        SELECT w,sum(running_us) us FROM exposure SEMI JOIN read_parquet({quote(candidates)}) USING(collection_id) GROUP BY w
+        ) SELECT weeks.w,coalesce(us,0) us FROM weeks LEFT JOIN totals USING(w) ORDER BY w)
+        TO {quote(exposure)} (FORMAT csv,HEADER);""")
+    binding = candidate_binding(cell,candidates)
+    exposure.replace(out/exposure.name)
+    (out/"candidate-binding.json").write_text(json.dumps(binding,sort_keys=True)+"\n")
     (out / "provenance.txt").write_text(f"cell={cell}\nzone={ZONES[cell]}\nlocal_origin={local}\n"
-        f"duckdb={run('SELECT version();')}\nsource_sha256={sources.hexdigest()}\n"
-        f"sorted_source_manifest_rows_sha256={manifest.hexdigest()}\n")
+        f"duckdb={run('SELECT version();')}\nsource_sha256={binding['sources']}\n"
+        f"sorted_source_manifest_rows_sha256={binding['event_manifest']}\n")
     funnel.replace(out / funnel.name)
     candidates.replace(out / candidates.name)
     print(f"{cell} complete, {n} download candidates", flush=True)
 
 
 def process(cell, work, out):
+    require_recovery(DATA,cell,ROOT/".state/gcd2019-recover.log")
     print(f"{cell} partitioning instance histories", flush=True)
     partition(cell, work, lambda sql: execute(sql, work / "state.db", work, cell))
     reduce_parts(cell, work, out)
@@ -131,7 +200,7 @@ def main():
         try:
             with tempfile.TemporaryDirectory(dir=scratch, prefix=f"{cell}-") as directory:
                 process(cell, Path(directory), EXPERIMENT / "results/funnel-local" / cell)
-        except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
+        except (OSError, subprocess.CalledProcessError, RuntimeError, ValueError) as exc:
             failed.append(cell)
             print(f"{cell} failed: {exc}", file=sys.stderr, flush=True)
     if failed:

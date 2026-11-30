@@ -17,7 +17,7 @@ CREATE TEMP TABLE issuable AS
 SELECT w,collection_id FROM weekly JOIN initial USING(w,collection_id)
 WHERE full_history AND missing_req=0 AND NOT heterogeneous AND common_cpu IS NOT NULL;
 CREATE TEMP TABLE candidates AS
-SELECT DISTINCT collection_id FROM issuable WHERE w=1 OR (w=0 AND getvariable('cell') IN ('b','c'));
+SELECT DISTINCT collection_id FROM issuable WHERE w=1 OR (w=0 AND getvariable('cell') IN ('a','b','c'));
 CREATE TEMP TABLE reports AS
 SELECT i.collection_id,h.full_history next_history FROM issuable i JOIN weekly h USING(collection_id)
 WHERE i.w=1 AND h.w=2;

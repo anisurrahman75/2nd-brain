@@ -14,6 +14,17 @@ from synthetic import rows
 
 
 class Basic(unittest.TestCase):
+    def test_inclusive_volume_margin(self):
+        rows = [(1,1,0,1,1.243,1.13,1,0,1)]
+        self.assertEqual(cell_stats(rows)[2],0)
+
+    def test_gate_decisions(self):
+        from stats import gate_decision
+        limits = [0,0,0]
+        self.assertEqual(gate_decision(.06,[-.01,.12],limits,limits,True),"inconclusive")
+        self.assertEqual(gate_decision(.04,[.01,.1],limits,limits,True),"point_criterion_unmet")
+        self.assertEqual(gate_decision(.06,[.01,.1],[.02,0,0],[.03,0,0],True),"excess_harm")
+
     def test_exposure_example(self):
         def score_cpu(x, n, bins, start=.5):
             peaks={(0,i):x for i in range(n)}
@@ -321,6 +332,16 @@ class Review(unittest.TestCase):
         t=ORIGIN+2*HOUR-WINDOW//2
         job.windows[0].add((t,t+WINDOW,1,3.,1))
         self.assertEqual(score((0.,)*168,0,week(job,0),1).excess95,1.)
+
+    def test_maturation_retracts_overlap(self):
+        job = Job()
+        job.events[0].add((0,3,1,0,1))
+        cutoff = time_at(4)
+        for end in (cutoff, cutoff+WINDOW//2):
+            job.windows[0].add((end-WINDOW,end,1,.2,1))
+        closed = week(job,3)
+        self.assertEqual(closed.observed_us,WINDOW)
+        self.assertEqual(matured_outcome(job,closed).observed_us,0)
 
     def test_late_exposure(self):
         job=Job()

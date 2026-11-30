@@ -16,6 +16,7 @@ SELECT collection_id, instance_index, time, max(type) AS kind,
                   AND min(coalesce(missing_type,0))=max(coalesce(missing_type,0))
                   AND count(type)=count(*)) AS conflict,
        bool_and(coalesce(alloc_collection_id=0,false)) AS top_level,
+       bool_or(alloc_collection_id IS NULL OR alloc_collection_id=0) AS possible_top,
        max(machine_id) FILTER (WHERE type IN (0,3,10)) AS machine
 FROM part GROUP BY collection_id, instance_index, time;
 
@@ -26,6 +27,7 @@ SELECT collection_id, instance_index, time,
        lead(time,1,segment_stop()) OVER stream AS until_time,
        lead(flag=2 AND kind BETWEEN 4 AND 8,1,false) OVER stream AS upper_bound_end,
        CASE WHEN conflict OR kind IS NULL OR flag IN (1,4,5) THEN -1
+            WHEN possible_top AND NOT top_level AND (kind IN (3,10) OR time=0 AND submitted) THEN -1
             WHEN time=0 AND (submitted OR kind=3) THEN 1
             WHEN kind IN (3,10) THEN CASE WHEN machine<>0 THEN 1 ELSE -1 END
             ELSE 0 END AS active,
@@ -34,6 +36,6 @@ SELECT collection_id, instance_index, time,
            WHEN cpu IS NOT NULL
                THEN CASE WHEN isfinite(cpu) AND cpu>=0 THEN cpu ELSE -1.0 END
            WHEN submitted THEN -1.0 END IGNORE NULLS) OVER stream AS effective_cpu,
-       machine, top_level
+       machine, top_level, possible_top
 FROM ticks WINDOW stream AS (PARTITION BY collection_id,instance_index ORDER BY time);
 DROP TABLE ticks;

@@ -5,7 +5,7 @@ WITH totals AS (
            sum(weight_us) FILTER (WHERE request_cpu=0) AS zero_us,
            bool_and(on_machine) AS placed FROM pieces GROUP BY ALL
 )
-SELECT w.*,coalesce(duration,0) AS split_us, coalesce(unknown_us,0) AS unknown_us,
+SELECT w.*,placed,coalesce(duration,0) AS split_us, coalesce(unknown_us,0) AS unknown_us,
        coalesce(zero_us,0) AS zero_us,
        CASE WHEN end_time=9223372036854775807 THEN 'sentinel_end'
             WHEN end_time IS NULL OR end_time<=start_time THEN 'nonpositive_or_null'
@@ -26,7 +26,7 @@ SELECT CASE WHEN EXISTS (
 ) THEN error('unexplained many-to-many expansion or lost source window') ELSE 1 END;
 
 COPY (
-    SELECT disposition, count(*) AS unique_windows,sum(copies) AS source_rows,
+    SELECT disposition, count(*) AS unique_windows,sum(copies) AS source_rows,sum(copies) FILTER (WHERE end_time IS NOT NULL) AS replay_rows,
            sum(copies-1) AS duplicate_rows,
            sum(CASE WHEN valid_bounds(start_time,end_time) THEN end_time-start_time ELSE 0 END) AS unique_us,sum(split_us) AS split_us,
            countif(split_us<>CASE WHEN valid_bounds(start_time,end_time) THEN end_time-start_time ELSE 0 END) AS conservation_errors,

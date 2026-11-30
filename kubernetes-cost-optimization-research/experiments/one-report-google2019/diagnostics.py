@@ -99,5 +99,5 @@ def diagnostics(items, cells, pilot=False, shorter=False, full_hours=False, pdt=
                             development_eligible=sum(r["development_closed"] for r in jobs.values()),
                             paired_jobs=paired, total_jobs=len(population), paired_cpu_hours=used,
                             total_cpu_hours=exposure, paired_job_share=paired/len(population) if population else None,
-                            paired_cpu_share=used/exposure if exposure else None)
+                            candidate_paired_cpu_share=used/exposure if exposure else None, paired_cpu_share=None)
     return output

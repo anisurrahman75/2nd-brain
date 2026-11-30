@@ -1,6 +1,6 @@
 """Read the extractor's tagged NDJSON records, reconstruct time and exposure."""
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from decimal import Decimal
 import json
 import math
@@ -37,7 +37,7 @@ class Job:
     def instances(self):
         return self.events.keys() | self.windows.keys()
 
-    def readings(self, instance, after, through):
+    def readings(self, instance, after, through, matured=False, shorter=False):
         return (r for r in self.windows[instance] if after < r[1] <= through)
 
 
@@ -179,8 +179,8 @@ class Week:
         return quantile(self.peaks.values(), .95) if self.peaks else 0
 
 
-def accepted_readings(job, inst, episodes, lo, hi, shorter, audit):
-    raw = job.readings(inst, lo-WINDOW, hi)
+def accepted_readings(job, inst, episodes, lo, hi, shorter, audit, matured=False):
+    raw = job.readings(inst, lo-WINDOW, hi, matured, shorter) if matured else job.readings(inst, lo-WINDOW, hi)
     unique = set()
     for row in raw:
         s,e = row[:2]
@@ -236,7 +236,7 @@ def accepted_readings(job, inst, episodes, lo, hi, shorter, audit):
         yield s,e,cpu
 
 
-def week(job, index, shorter=False):
+def week(job, index, shorter=False, matured=False):
     lo, hi = time_at(index), time_at(index+1)
     pieces, peaks, audit = [], {}, Counter()
     samples = []
@@ -248,12 +248,15 @@ def week(job, index, shorter=False):
             audit["duplicate_event_rows"] += copies-1
     for inst in sorted(job.instances()):
         events = job.events.get(inst, ())
-        episodes, _, _ = states(events, hi, audit, lo)
+        arrival = hi+WINDOW if matured else hi
+        episodes, _, _ = states(events, arrival, audit, lo)
         episodes = [(s,e,m) for s,e,m in episodes if e>lo]
-        running_us += sum(e-max(lo,s) for s,e,_ in episodes)
-        for s,e,cpu in accepted_readings(job, inst, episodes, lo, hi, shorter, audit):
+        running_us += sum(max(0,min(hi,e)-max(lo,s)) for s,e,_ in episodes)
+        for s,e,cpu in accepted_readings(job, inst, episodes, lo, arrival, shorter, audit, matured):
+            if s >= hi:
+                continue
             measurement = (inst,s,e)
-            s = max(lo,s)
+            s, e = max(lo,s), min(hi,e)
             samples.append((e-lo, float(cpu), (e-s)/WINDOW))
             while s < e:
                 h = (s-lo)//HOUR
@@ -270,33 +273,8 @@ def week(job, index, shorter=False):
 
 
 def matured_outcome(job, closed, shorter=False):
-    """Append only the validated pre-cutoff pieces. Never mutate the close-time view."""
-    cutoff = closed.start + WEEK
-    late = []
-    for inst in sorted(job.instances()):
-        if not any(s < cutoff for s,e,*_ in job.readings(inst, cutoff, cutoff+WINDOW)):
-            continue
-        audit = Counter()
-        episodes, _, _ = states(job.events.get(inst, ()), cutoff+WINDOW, audit)
-        # Use the same overlap population as the arrival week's validator.
-        for s,e,cpu in accepted_readings(job, inst, episodes, cutoff, cutoff+WEEK, shorter, audit):
-            if s < cutoff:
-                late.append((inst,s,e,cpu))
-    if not late:
-        return closed
-    pieces = closed.pieces.copy()
-    peaks = closed.peaks.copy()
-    measurements = closed.measurements.copy()
-    observed = closed.observed_us
-    for inst,s,e,cpu in late:
-        duration = cutoff-s
-        hour = (s-closed.start)//HOUR
-        pieces.append((hour,inst,cpu,duration/HOUR))
-        measurements.append((inst,s,e))
-        peaks[hour,inst] = max(cpu,peaks.get((hour,inst),0))
-        observed += duration
-    return replace(closed, pieces=pieces, measurements=measurements, peaks=peaks,
-                   observed_us=observed, exposure=observed/HOUR)
+    """Rebuild the outcome from all audited windows intersecting the issued week."""
+    return week(job, (closed.start-ORIGIN)//WEEK, shorter, matured=True)
 
 
 def frequency_hours(week):
