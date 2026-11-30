@@ -12,6 +12,7 @@ import platform
 import random
 
 from policies import GRID
+from resources import PROFILE
 from trace import quantile
 
 SEED = 20261124
@@ -51,10 +52,10 @@ def interval(values):
 def gate_decision(point, interval, lower, upper, primary):
     if interval is None:
         return "inconclusive"
-    limits = (.01,0,1)
+    limits = PROFILE.harm_limits
     if any(x>limit for x,limit in zip(lower,limits)):
         return "excess_harm"
-    if point<=0 or primary and point<.05:
+    if point<=0 or primary and point<PROFILE.min_reduction:
         return "point_criterion_unmet"
     if interval[0]<=0 or any(x>limit for x,limit in zip(upper,limits)):
         return "inconclusive"
@@ -117,7 +118,7 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
         raise ValueError("No matching cohort for required fixed cells")
     out.mkdir(parents=True,exist_ok=True)
     title="SYNTHETIC — not evidence" if synth else f"Observed {phase} cohort"
-    common = dict(label=title,seed=SEED,input_sha256=fingerprint,bootstrap_draws=draws,phase=phase)
+    common = dict(label=title,resource=PROFILE.name,seed=SEED,input_sha256=fingerprint,bootstrap_draws=draws,phase=phase)
     results={m:compare(data,m,draws) for m in ("P","refresh","matched")}
     close_data = [(c,i,r) for c,i,r in data if r.close_scores]
     excluded = sum(r.excluded_us for c,i,r in data)
@@ -132,7 +133,7 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
     reverse=compare(data,"Q-grid",draws,"E",denominator="P")
     band=forward["reduction_interval"]
     equivalent=bool(band and band[0]>=-.02 and band[1]<=.02 and all(
-        u<=limit for contrast in (forward,reverse) for u,limit in zip(contrast["upper"],(.01,0,1))))
+        u<=limit for contrast in (forward,reverse) for u,limit in zip(contrast["upper"],PROFILE.harm_limits)))
     supported={}
     for m in ("matched","related","peer3","matched-next"):
         subset=[entry for entry in data if entry[2].metrics.get(m)]
@@ -188,9 +189,9 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
        if input_audit is not None else "Input population audit unavailable for this in-memory report"),
       ("Selection",f"distinct schedules per job {[(i,r.metrics['distinct']) for c,i,r in data]}; crossings {key('crossings')}; cost rank reversals {key('rank_reversals')}; E fallback {key('E_fallback')}/{len(data)}"),
       ("E differs (fraction)",str(ratios)),
-      ("Reservation",f"E/P reduction {percent(effects['point'][0])}; 95% bounds {ci}; approximate MDE {percent(mde)}; target 5%"),
+      ("Reservation",f"E/P reduction {percent(effects['point'][0])}; 95% bounds {ci}; approximate MDE {percent(mde)}; target {percent(PROFILE.min_reduction)}"),
       ("Fixed-sequence decisions",", ".join(f"{m}: {v['gate_status']}" for m,v in results.items())),
-      ("Harms",f"frequency excess, V_E−1.10 V_P per h, changes: {effects['point'][1:]}; one-sided bounds {effects['upper']}; limits .01, 0, 1"),
+      ("Harms",f"frequency excess, V_E−1.10 V_P per h, changes: {effects['point'][1:]}; one-sided bounds {effects['upper']}; limits {', '.join(map(str, PROFILE.harm_limits))}"),
       ("Concentration",f"largest decile contributed {top:.7f} of {tot:.7f} units change; reductions and harms after exclusion {subset and subset['point']}"),
       ("Matching",f"unrelated support {len(dists)}/{len(data)}; counts by (cell, donor) {dict(donors)}; squared distances {[round(d,4) for c,j,d in dists]}")]
     rows=[]

@@ -15,7 +15,8 @@ from urllib.request import urlopen
 HERE = Path(__file__).resolve().parent
 PROJECTION = """start_time,end_time,collection_id,instance_index,machine_id,alloc_collection_id,
 alloc_instance_index,collection_type,average_usage.cpus AS avg_cpu,maximum_usage.cpus AS max_cpu,
-random_sample_usage.cpus AS sample_cpu,sample_rate"""
+random_sample_usage.cpus AS sample_cpu,sample_rate,average_usage.memory AS avg_mem,
+maximum_usage.memory AS max_mem,assigned_memory,page_cache_memory"""
 
 
 def digest(path, algorithm="sha256"):
@@ -52,19 +53,10 @@ def process(a):
         raise ValueError("empty independent source listing")
     if inventory.exists() and inventory.read_bytes()!=a.inventory.read_bytes():
         raise ValueError("source inventory changed")
-    legacy = listing(a.data/"manifest.tsv",a.cell,"instance_usage") if (a.data/"manifest.tsv").exists() else {}
-    if not legacy.keys() <= expected.keys():
-        raise ValueError("unexpected legacy manifest row")
     context = dict(candidates=digest(a.candidates).hexdigest(), projection=PROJECTION,
                    scripts={p:digest(HERE/p).hexdigest() for p in
                             ("fetch_usage.sh","usage_provenance.py","verify_provenance","fetch.sh","droplist.sh")},
                    inventory=digest(a.inventory).hexdigest())
-    prior_copy = base/"usage-original-candidates.parquet"
-    if prior_copy.exists():
-        if a.old_candidates and digest(a.old_candidates).digest()!=digest(prior_copy).digest():
-            raise ValueError("original candidate digest differs")
-        a.old_candidates = prior_copy
-    old_digest = digest(a.old_candidates).hexdigest() if a.old_candidates else None
     receipts = hashlib.sha256()
     names = set()
     for name, source in sorted(expected.items()):
@@ -72,15 +64,10 @@ def process(a):
             raise ValueError("expected cell, table, shard, MD5 and source bytes")
         filename = name.removesuffix(".gz")
         names.add(filename)
-        old = legacy.get(name)
-        target = base/("instance_usage_extra" if a.old_candidates else "instance_usage")/filename
+        target = base/"instance_usage"/filename
         population = base/"usage_population"/filename
-        original = base/"instance_usage"/filename
         side = target.with_suffix(".json")
-        if old and (not a.old_candidates or old[:5]!=source or not original.is_file()):
-            raise ValueError(f"legacy shard requires its source and original candidates: {name}")
-        info = dict(context,source=source,legacy_manifest=old, old_candidates=old_digest,
-                    legacy_sha256=digest(original).hexdigest() if old else None)
+        info = dict(context,source=source)
         if side.exists():
             saved = json.loads(side.read_text())
             if saved != dict(info, output=digest(target).hexdigest(), population=digest(population).hexdigest()):
@@ -89,6 +76,8 @@ def process(a):
             continue
         if a.command=="verify":
             raise ValueError(f"missing provenance: {name}")
+        if target.exists():
+            raise ValueError(f"shard without provenance: {target}; move older usage shards aside")
         target.parent.mkdir(parents=True,exist_ok=True)
         population.parent.mkdir(parents=True,exist_ok=True)
         with tempfile.TemporaryDirectory(dir=base) as tmp:
@@ -104,19 +93,7 @@ def process(a):
                 raise ValueError(f"source checksum differs: {name}")
             setup = f"CREATE VIEW projected AS SELECT {PROJECTION} FROM read_parquet({quote(raw)});"
             includes = f"collection_id IN (SELECT collection_id FROM {quote(a.candidates)})"
-            where = includes
-            if old:
-                prior = f"collection_id IN (SELECT collection_id FROM {quote(a.old_candidates)})"
-                # Reproduce the legacy multiset independently, including duplicates.
-                check = f"""CREATE VIEW wanted AS SELECT * FROM projected WHERE {prior};
-                    CREATE VIEW previous AS FROM {quote(original)};
-                    SELECT (SELECT count(*) FROM previous)={int(old[5])}
-                      AND NOT EXISTS (FROM wanted EXCEPT ALL FROM previous)
-                      AND NOT EXISTS (FROM previous EXCEPT ALL FROM wanted);"""
-                if run(setup+check)!="true":
-                    raise ValueError(f"legacy projection differs: {name}")
-                where += f" AND NOT ({prior})"
-            run(setup+f"""COPY (SELECT * FROM projected WHERE {where}) TO {quote(tmp/'output')} (FORMAT parquet, COMPRESSION zstd);
+            run(setup+f"""COPY (SELECT * FROM projected WHERE {includes}) TO {quote(tmp/'output')} (FORMAT parquet, COMPRESSION zstd);
                 COPY (WITH windows AS (
                         SELECT *, {includes} AS candidate, greatest(start_time,600000000) AS lo,
                                end_time AS hi FROM projected
@@ -132,7 +109,10 @@ def process(a):
                              WHEN alloc_collection_id IS NULL THEN 'unknown' ELSE 'child' END AS allocation,
                         sum(duration)::DECIMAL(38,0) observed_us,
                         (sum(duration) FILTER (WHERE isfinite(avg_cpu) AND avg_cpu>=0))::DECIMAL(38,0) measured_cpu_us,
-                        sum(avg_cpu::DOUBLE*duration) FILTER (WHERE isfinite(avg_cpu) AND avg_cpu>=0) cpu_us
+                        sum(avg_cpu::DOUBLE*duration) FILTER (WHERE isfinite(avg_cpu) AND avg_cpu>=0) cpu_us,
+                        (sum(duration) FILTER (WHERE isfinite(max_mem) AND max_mem>=0))::DECIMAL(38,0) measured_mem_us,
+                        sum(avg_mem::DOUBLE*duration) FILTER (WHERE isfinite(avg_mem) AND avg_mem>=0) mem_us,
+                        sum(max_mem::DOUBLE*duration) FILTER (WHERE isfinite(max_mem) AND max_mem>=0) peak_mem_us
                     FROM pieces GROUP BY ALL)
                     TO {quote(tmp/'population')} (FORMAT parquet);""")
             record = dict(info,output=digest(tmp/"output").hexdigest(),population=digest(tmp/"population").hexdigest())
@@ -141,17 +121,10 @@ def process(a):
             (tmp/"population").replace(population)
             (tmp/"side").replace(side)
             receipts.update(side.read_bytes())
-    for table in ("instance_usage","instance_usage_extra","usage_population"):
+    for table in ("instance_usage","usage_population"):
         actual = {p.name for p in (base/table).glob("*.parquet")}
-        wanted = {n.removesuffix(".gz") for n in legacy} if a.old_candidates and table=="instance_usage" else names
-        if table=="instance_usage_extra" and not a.old_candidates:
-            wanted = set()
-        if actual!=wanted:
+        if actual!=names:
             raise ValueError(f"unexpected inventory: {table}")
-    if a.old_candidates and not prior_copy.exists() and a.command=="fetch":
-        with tempfile.NamedTemporaryFile(dir=base, delete=False) as f, a.old_candidates.open("rb") as src:
-            shutil.copyfileobj(src,f)
-        Path(f.name).replace(prior_copy)
     if a.command=="fetch" and not inventory.exists():
         with tempfile.NamedTemporaryFile(dir=base,delete=False) as f:
             f.write(a.inventory.read_bytes())
@@ -166,10 +139,13 @@ def main():
     parser.add_argument("cell",choices=list("abcdefgh"))
     parser.add_argument("candidates",type=Path)
     parser.add_argument("inventory",type=Path)
-    parser.add_argument("--old-candidates",type=Path)
+    parser.add_argument("--old-candidates",type=Path,help=argparse.SUPPRESS)
     parser.add_argument("--data",type=Path,default=HERE)
     parser.add_argument("--bucket")
     a = parser.parse_args()
+    if a.old_candidates:
+        parser.error("--old-candidates is withdrawn: legacy shards are CPU-only and cannot carry memory. "
+                     "Move processed/<cell>/instance_usage aside and fetch the cell fresh.")
     base = a.data/"processed"/a.cell
     # Readers and concurrent writers see one publication at a time.
     if a.command=="fetch":
@@ -180,10 +156,6 @@ def main():
         if a.command=="fetch":
             with tempfile.TemporaryDirectory(dir=base) as tmp:
                 # All shard queries use the same candidate bytes, even if a new funnel publishes mid-run.
-                if a.old_candidates:
-                    old = Path(tmp)/"old.parquet"
-                    shutil.copyfile(a.old_candidates,old)
-                    a.old_candidates = old
                 inventory = Path(tmp)/"inventory.tsv"
                 shutil.copyfile(a.inventory,inventory)
                 a.inventory = inventory

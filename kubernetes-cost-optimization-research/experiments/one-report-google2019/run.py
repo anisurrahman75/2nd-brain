@@ -17,6 +17,7 @@ from types import MappingProxyType
 
 from policies import (GRID, EPS, ZONES, Forecast, average, choose, external, score, shrink,
                       snap, track)
+from resources import PROFILE
 from trace import HOUR, frequency_hours, identities, initial, load_rows, time_at, week, matured_outcome
 
 METHODS = ("P","E","E-fixedK","last-winner","refresh","matched","related","peer3",
@@ -324,6 +325,9 @@ def main(argv=None):
     for directory in a.local_extraction or []:
         snapshot = json.loads((directory/"snapshot.json").read_text())
         cell = snapshot["cell"]
+        if snapshot.get("resource","cpu")!=PROFILE.name:
+            p.error(f"extraction {directory} replays {snapshot.get('resource','cpu')}, not {PROFILE.name}; "
+                    "set ONE_REPORT_RESOURCE to match")
         if cell in local_cells or cell not in ("a" if a.phase=="pilot" else "bcdefgh"):
             p.error(f"unexpected or repeated local cell {cell}")
         if snapshot["status"]!="complete" and not a.input_smoke:

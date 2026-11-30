@@ -13,6 +13,9 @@ if __package__:
     from .run import DATA, EXPERIMENT, ROOT, ZONES, execute, quote, sql_file, shards_for, require_recovery, candidate_binding, check_event_shards
 else:
     from run import DATA, EXPERIMENT, ROOT, ZONES, execute, quote, sql_file, shards_for, require_recovery, candidate_binding, check_event_shards
+import sys
+sys.path.insert(0, str(EXPERIMENT))
+from resources import PROFILE  # noqa: E402  (the replayed resource; see resources.py)
 
 
 def manifest_rows(cell):
@@ -59,10 +62,11 @@ def partition_inputs(work, cell, candidates, shards):
     # Bound simultaneous parquet writers and keep complete histories in one bucket.
     for table, paths, columns, predicate in (
         ("events", shards_for(DATA/"processed"/cell, "instance_events"),
-         "collection_id,instance_index,time,type,machine_id,missing_type,request_cpus,alloc_collection_id",
+         "collection_id,instance_index,time,type,machine_id,missing_type,"
+         f"{PROFILE.request_column} AS request_cpus,alloc_collection_id",
          f"time >= 0 AND time < {event_stop}"),
         ("usage", shards,
-         "collection_id,instance_index,start_time,end_time,machine_id,avg_cpu::DOUBLE AS cpu,sample_rate",
+         f"collection_id,instance_index,start_time,end_time,machine_id,{PROFILE.usage_expression} AS cpu,sample_rate",
          "alloc_collection_id=0 AND start_time>=origin_us() AND start_time<day_start(28)+300000000"),
     ):
         for i in range(0, len(paths), 48):
@@ -182,6 +186,7 @@ def finish(work, out, audit, cell, shards, candidates, status):
     sources = hashlib.sha256()
     for name in ("extract.py","segments.sql","extract_cohort.sql","extraction_audit.sql","clock.sql","run.py","window_audit.sql"):
         sources.update(sql_file(name).encode())
+    sources.update((EXPERIMENT/"resources.py").read_bytes())
     integrals = work / "integrals"
     integrals.mkdir(exist_ok=True)
     for path in sorted((out/"pieces").glob("*.parquet")):
@@ -222,7 +227,7 @@ def finish(work, out, audit, cell, shards, candidates, status):
                 if line.startswith((f"{cell}\tinstance_events\t",f"{cell}\tcollection_events\t",f"{cell}\tinstance_events_recovered\t")):
                     event_manifest.update(line.encode())
     n = counts.get("positive_duration_windows",0)
-    metadata = dict(status=status, audit_utc=datetime.now(timezone.utc).isoformat(),
+    metadata = dict(status=status, resource=PROFILE.name, audit_utc=datetime.now(timezone.utc).isoformat(),
         event_manifest_sha256=event_manifest.hexdigest() if manifest.exists() else None, cell=cell, zone=ZONES[cell], duckdb=run("SELECT version();"),
         origin_us=600000000, local_origin=run(f"SELECT local_clock(origin_us(),{quote(ZONES[cell])});"),
         day_hours=24, usage_shards=len(shards), usage_sha256=digest.hexdigest(),

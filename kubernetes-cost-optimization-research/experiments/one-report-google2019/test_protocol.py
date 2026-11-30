@@ -108,11 +108,13 @@ class ProtocolTest(unittest.TestCase):
                 raw = base/"s.parquet.gz"
                 projected = base/"instance_usage/s.parquet"
                 subprocess.run([CLI,"-c",f"""COPY (SELECT * EXCLUDE(avg_cpu),
-                    0 alloc_instance_index,{{'cpus':avg_cpu}} average_usage,{{'cpus':avg_cpu}} maximum_usage,
-                    {{'cpus':avg_cpu}} random_sample_usage FROM '{projected}'
+                    0 alloc_instance_index,{{'cpus':avg_cpu,'memory':avg_cpu/2}} average_usage,
+                    {{'cpus':avg_cpu,'memory':avg_cpu}} maximum_usage,
+                    {{'cpus':avg_cpu,'memory':NULL::DOUBLE}} random_sample_usage,
+                    avg_cpu assigned_memory,0.0 page_cache_memory FROM '{projected}'
                     UNION ALL BY NAME SELECT 8 collection_id,0 collection_type,0 alloc_collection_id,
                        1815000000000::BIGINT start_time,1815300000000::BIGINT end_time,
-                       {{'cpus':9.0}} average_usage) TO '{raw}' (FORMAT parquet)"""],check=True)
+                       {{'cpus':9.0,'memory':1.0}} average_usage) TO '{raw}' (FORMAT parquet)"""],check=True)
                 projected.unlink()
                 listing = [r[:5] for r in manifest if r[0]==cell and r[1]!="instance_usage"]
                 md5 = base64.b64encode(hashlib.md5(raw.read_bytes()).digest()).decode()

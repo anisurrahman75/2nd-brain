@@ -12,25 +12,24 @@ Collection events are complete. The v2 droplist retains time-zero collections an
 
 ## Candidate usage and population totals
 
-Preserve the exact previous candidate Parquet file before rerunning the funnel. For each cell, supply an independently obtained bucket inventory as a headerless TSV with five columns in order: cell, source table, shard basename (including `.parquet.gz`), base64 MD5 and source byte count. Include the complete listings for collection events, instance events and instance usage. The local projection manifest supplies the sixth column, kept rows, for legacy shards. A completion marker alone cannot establish completeness.
+For each cell, supply an independently obtained bucket inventory as a headerless TSV with five columns in order: cell, source table, shard basename (including `.parquet.gz`), base64 MD5 and source byte count. Include the complete listings for collection events, instance events and instance usage. A completion marker alone cannot establish completeness.
 
 ```bash
-./fetch_usage.sh a /path/to/new/candidates.parquet /path/to/source-inventory.tsv \
-  --old-candidates /path/to/old/candidates.parquet
-./verify_provenance a /path/to/new/candidates.parquet /path/to/source-inventory.tsv
+./fetch_usage.sh a /path/to/candidates.parquet /path/to/source-inventory.tsv
+./verify_provenance a /path/to/candidates.parquet /path/to/source-inventory.tsv
 ```
 
-For cells with no legacy usage, omit `--old-candidates`. With a legacy filter, the downloader checks each existing shard against the checksum-verified source projected with that filter, including duplicate counts. It writes newly covered collections to `instance_usage_extra/`. For a source shard with no legacy projection, the supplement contains the full new candidate selection. This saves local projection space; obtaining population totals still requires reading each source shard. Use `--bucket /local/bucket` or a `file://` URL to read local sources.
+Usage shards carry CPU and memory columns (pre-freeze change, 2026-11-30). Shards fetched earlier by `fetch.sh instance_usage` are CPU-only, so they cannot be topped up: move `processed/<cell>/instance_usage/` aside (for example to `instance_usage_cpu_v1/`) and fetch the cell fresh. The downloader refuses a shard that exists without a receipt, and the earlier `--old-candidates` incremental mode is withdrawn. Use `--bucket /local/bucket` or a `file://` URL to read local sources.
 
-Each usage shard has a JSON receipt beside its new projection. It binds the source listing, filter digest, exact columns, preprocessing scripts, legacy manifest entry when present, and hashes of projected and population files. Resume and verification check the receipts against the current inputs. `source-inventory.tsv` and the verified original candidate file are retained in the processed cell directory. Complete audit and freeze verify these bindings.
+Each usage shard has a JSON receipt beside its new projection. It binds the source listing, filter digest, exact columns, preprocessing scripts, and hashes of projected and population files. Resume and verification check the receipts against the current inputs. `source-inventory.tsv` is retained in the processed cell directory. Complete audit and freeze verify these bindings.
 
-`usage_population/` contains per-shard raw observed microseconds and finite, nonnegative mean-CPU integrals, split at trace-day boundaries from 600 seconds. Rows are grouped by collection type, candidate membership, odd/even ID and zero, child or unknown alloc ID. These totals include source multiplicities. Accepted replay exposure is measured separately after window and machine validation.
+`usage_population/` contains per-shard raw observed microseconds finite, nonnegative mean-CPU integrals, and mean and peak memory integrals, split at trace-day boundaries from 600 seconds. Rows are grouped by collection type, candidate membership, odd/even ID and zero, child or unknown alloc ID. These totals include source multiplicities. Accepted replay exposure is measured separately after window and machine validation.
 
 Columns kept:
 
 - `collection_events`, `machine_events`, `machine_attributes`: every column.
 - `instance_events`: everything except `constraint`. `resource_request` is flattened to `request_cpus` and `request_memory`.
-- `instance_usage`: window bounds, instance and alloc keys, `avg_cpu`, `max_cpu`, `sample_cpu` and `sample_rate`. The memory fields and CPU distributions are dropped. Rows are kept only for the collections in the offline funnel's `candidates.parquet` for that cell (override the directory with `CANDIDATES`).
+- `instance_usage` (`fetch_usage.sh`): window bounds, instance and alloc keys, `avg_cpu`, `max_cpu`, `sample_cpu`, `sample_rate`, `avg_mem`, `max_mem`, `assigned_memory` and `page_cache_memory`. CPU distributions are dropped, and so is `random_sample_usage.memory`, which was null in every row of a 200,000-row sample of cell a shard 0. `fetch.sh instance_usage` keeps the older CPU-only projection. Rows are kept only for the collections in the offline funnel's `candidates.parquet` for that cell (override the directory with `CANDIDATES`).
 
 Measured from the author's connection on 2026-11-26:
 

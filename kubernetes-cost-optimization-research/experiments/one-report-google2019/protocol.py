@@ -40,7 +40,7 @@ def read(path):
 def extraction_sources():
     directory = EXPERIMENT/"sql/duckdb"
     return hashes(EXPERIMENT, [*directory.glob("*.sql"), *directory.glob("*.py"),
-                               *(EXPERIMENT/name for name in ("protocol.py","local_rows.py","spool.py","trace.py"))])
+                               *(EXPERIMENT/name for name in ("protocol.py","local_rows.py","spool.py","trace.py","resources.py"))])
 
 
 def check_saved_exposure(cell, work, audit, candidates):

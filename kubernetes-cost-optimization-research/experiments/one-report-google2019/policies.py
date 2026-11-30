@@ -9,13 +9,14 @@ from functools import lru_cache
 from statistics import mean, median
 from zoneinfo import ZoneInfo
 
+from resources import PROFILE
 from trace import HOUR, ORIGIN, WEEK, WINDOW, quantile
 
-TAUS = (.80, .90, .95, .99)
+TAUS = PROFILE.taus
 TAU_MIDPOINTS = tuple((Decimal(str(lo)) + Decimal(str(hi))) / 2
                       for lo, hi in zip(TAUS, TAUS[1:]))
-GRID = tuple((q,k) for q in reversed(TAUS) for k in (1,2,4))
-EPS = Fraction(1, 20)
+GRID = PROFILE.grid
+EPS = PROFILE.eps
 ZONES = dict(zip("abcdefgh", ["America/New_York","America/Chicago","America/New_York",
              "America/New_York","Europe/Helsinki","America/Chicago","Asia/Singapore","Europe/Brussels"]))
 
@@ -76,6 +77,8 @@ def decayed_percentile(samples, end, half_life, q, load_weighted):
 
 
 def histogram_targets(samples):
+    if PROFILE.name == "memory":
+        return memory_targets(samples)
     # Rzadca et al., sec. 3.2.1, Eq. 1/3. Choose serving p95, 15% fixed margin.
     # Evaluate each 5 min in the past hour. The latest closed window is usable.
     bounds = range(WEEK - HOUR + WINDOW, WEEK + 1, WINDOW)
@@ -88,6 +91,26 @@ def histogram_targets(samples):
     margin = Decimal("1.15")
     return {name: (rounded(Decimal(str(value)) * margin),) * 168
             for name, value in (("Autopilot-style", max_load), ("VPA-style", vpa))}
+
+
+def memory_targets(samples):
+    """Memory adaptations of the two production references, from window peak memory.
+
+    Autopilot-style: the largest peak in the lookback with the same 15% margin as the CPU
+    reference (Rzadca et al. size memory from peaks because OOMs are costly). VPA-style:
+    the decayed 90th percentile of 24-hour peaks with a 15% safety margin, as in the VPA
+    recommender's memory-peaks aggregation (24-hour half-life). Both are labelled
+    adaptations; pin the upstream source before comparison.
+    """
+    peaks = {}
+    for time, value, _ in samples:
+        day = (time - 1) // (24 * HOUR)
+        peaks[day] = max(value, peaks.get(day, 0))
+    margin = Decimal("1.15")
+    largest = max(value for _, value, _ in samples)
+    vpa = decayed_percentile([((d+1)*24*HOUR, x, 1) for d, x in peaks.items()], WEEK, 24, .90, False)
+    return {name: (rounded(Decimal(str(value)) * margin),) * 168
+            for name, value in (("Autopilot-style", largest), ("VPA-style", vpa))}
 
 
 class Forecast:
@@ -125,8 +148,10 @@ class Forecast:
             fit = {t:max(0,Decimal(str(kernel(self.samples,t,q)))+self.delta) for t in set(self.target)}
             self.cache[q] = [fit[t] for t in self.target]
         v = self.cache[q]
-        width = 24//k
-        return tuple(x for i in range(0,168,width) for x in [rounded(max(v[i:i+width]))]*width)
+        width, headroom = PROFILE.block(k)
+        def level(x):
+            return rounded(x if headroom == 1 else Decimal(str(x))*headroom)
+        return tuple(x for i in range(0,168,width) for x in [level(max(v[i:i+width]))]*width)
 
 
 def external(name, forecast, start):
@@ -189,7 +214,7 @@ def score(sched,start,week,scale):
         ctx.prec = len(str(volume_us.numerator)) + 4*len(str(volume_us.denominator))
         volume_text = str(Decimal(volume_us.numerator)/Decimal(volume_us.denominator))
     return Score(r,hits,len(week.peaks),float(volume_us/HOUR),week.exposure,changes,
-                 r/(float(scale)*week.exposure)+.005*changes, quantile(excess,.95) if excess else 0., volume_text, observed_us)
+                 r/(float(scale)*week.exposure)+PROFILE.gamma*changes, quantile(excess,.95) if excess else 0., volume_text, observed_us)
 
 
 def frequency(value):
@@ -215,7 +240,7 @@ def shrink(prior,update,n=2):
 
 
 def track(q,f):
-    return min(.99,max(.8,q+f-EPS))
+    return min(TAUS[-1],max(TAUS[0],q+f-EPS))
 
 
 def snap(q):

@@ -55,34 +55,33 @@ class UsageDownloadTest(unittest.TestCase):
             root = Path(tmp)
             raw = root/"instance_usage-0.parquet.gz"
             base = root/"processed/a/instance_usage"
-            base.mkdir(parents=True)
             old, new = (root/f"{n}.parquet" for n in ("old","new"))
             sql = f"""CREATE TABLE src AS SELECT 600000000::BIGINT + CASE WHEN i=3 THEN 86250000000 ELSE 0 END AS start_time,
                 start_time+300000000 AS end_time,
                 i collection_id,0 instance_index,1 machine_id,(i=3)::INT alloc_collection_id,
-                0 alloc_instance_index,0 collection_type,{{'cpus':i}} average_usage,
-                {{'cpus':i}} maximum_usage,{{'cpus':i}} random_sample_usage,1 sample_rate FROM range(1,4)t(i);
+                0 alloc_instance_index,0 collection_type,{{'cpus':i,'memory':i/10}} average_usage,
+                {{'cpus':i,'memory':i/5}} maximum_usage,{{'cpus':i,'memory':NULL}} random_sample_usage,
+                i/4 assigned_memory,i/100 page_cache_memory,1 sample_rate FROM range(1,4)t(i);
                 COPY src TO '{raw}' (FORMAT parquet);
-                COPY (SELECT * EXCLUDE(average_usage,maximum_usage,random_sample_usage,sample_rate),
-                      average_usage.cpus avg_cpu,maximum_usage.cpus max_cpu,random_sample_usage.cpus sample_cpu,
-                      sample_rate FROM src WHERE collection_id=1) TO '{base}/instance_usage-0.parquet';
                 COPY (SELECT 1 collection_id) TO '{old}';
                 COPY (SELECT i collection_id FROM range(1,3)t(i)) TO '{new}';"""
             subprocess.run([CLI,"-bail","-c",sql],check=True)
             md5 = base64.b64encode(hashlib.md5(raw.read_bytes()).digest()).decode()
             row = f"a\tinstance_usage\t{raw.name}\t{md5}\t{raw.stat().st_size}"
             (root/"expected.tsv").write_text(row+"\n")
-            (root/"manifest.tsv").write_text(row+"\t1\n")
             cmd = ["bash",str(DATA/"fetch_usage.sh"),"a",str(new),str(root/"expected.tsv"),
-                   "--old-candidates",str(old),"--data",str(root),"--bucket",str(root)]
+                   "--data",str(root),"--bucket",str(root)]
             env = dict(os.environ, DUCKDB=CLI)
+            # CPU-only legacy shards cannot be extended with memory.
+            withdrawn = subprocess.run(cmd+["--old-candidates",str(old)],env=env,capture_output=True,text=True)
+            self.assertNotEqual(withdrawn.returncode,0)
+            self.assertIn("withdrawn",withdrawn.stderr)
             # Conversion and publication failures must leave the shard retryable.
             broken = subprocess.run(cmd,env=dict(env,DUCKDB="/bin/false"),capture_output=True,text=True)
             self.assertNotEqual(broken.returncode,0)
             self.assertNotIn("done instance_usage",broken.stdout)
-            extra = base.parent/"instance_usage_extra"
-            extra.mkdir(exist_ok=True)
-            blocked = extra/"instance_usage-0.parquet"
+            base.mkdir(parents=True,exist_ok=True)
+            blocked = base/"instance_usage-0.parquet"
             blocked.mkdir()
             broken = subprocess.run(cmd,env=env,capture_output=True,text=True)
             self.assertNotEqual(broken.returncode,0)
@@ -90,18 +89,26 @@ class UsageDownloadTest(unittest.TestCase):
             blocked.rmdir()
             subprocess.run(cmd,env=env,check=True)
             # Simulate interruption between the data renames and receipt publication.
-            receipt = extra/"instance_usage-0.json"
+            receipt = base/"instance_usage-0.json"
+            saved = receipt.read_bytes()
             receipt.unlink()
             verify = [str(DATA/"verify_provenance"),"a",str(new),str(root/"expected.tsv"),"--data",str(root)]
             incomplete = subprocess.run(verify,env=env,capture_output=True,text=True)
             self.assertNotEqual(incomplete.returncode,0)
             self.assertIn("missing provenance",incomplete.stderr)
-            subprocess.run(cmd,env=env,check=True)
+            # A shard without its receipt is never silently reused or overwritten.
+            orphan = subprocess.run(cmd,env=env,capture_output=True,text=True)
+            self.assertNotEqual(orphan.returncode,0)
+            self.assertIn("without provenance",orphan.stderr)
+            receipt.write_bytes(saved)
             def query(sql):
                 return subprocess.check_output([CLI,"-noheader","-list","-c",sql],text=True).strip()
-            self.assertEqual(query(f"SELECT collection_id FROM '{base}_extra/*.parquet'"),"2")
-            self.assertEqual(query(f"SELECT sum(observed_us)::BIGINT,sum(cpu_us)::BIGINT FROM '{base.parent}/usage_population/*.parquet'"),
-                             "900000000|1800000000")
+            self.assertEqual(query(f"SELECT string_agg(collection_id::VARCHAR,',' ORDER BY collection_id) FROM '{base}/*.parquet'"),"1,2")
+            self.assertEqual(query(f"SELECT avg_mem,max_mem,assigned_memory,page_cache_memory FROM '{base}/*.parquet' "
+                                   "WHERE collection_id=2"),"0.2|0.4|0.5|0.02")
+            self.assertEqual(query(f"SELECT sum(observed_us)::BIGINT,sum(cpu_us)::BIGINT,round(sum(mem_us)),round(sum(peak_mem_us)),"
+                                   f"sum(measured_mem_us)::BIGINT FROM '{base.parent}/usage_population/*.parquet'"),
+                             "900000000|1800000000|180000000.0|360000000.0|900000000")
             days = query(f"SELECT day,observed_us FROM '{base.parent}/usage_population/*.parquet' "
                          "WHERE allocation='child' ORDER BY day")
             self.assertEqual(days.splitlines(),["0|150000000","1|150000000"])

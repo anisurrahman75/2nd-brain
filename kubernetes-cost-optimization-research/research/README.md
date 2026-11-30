@@ -6,6 +6,8 @@ The [publication plan](publication-plan.md) lists target venues, deadlines and t
 
 The [cluster deployment plan](design/cluster-deployment-plan.md) records how the recommender should later run in Kubernetes: a weekly Job first, then a CRD-based operator.
 
+The [memory extension](design/memory-extension.md) proposes how the weekly report protocol covers memory as well as CPU: peak-memory observations, a weekly memory request with headroom, a 1% shortfall target and gates tested after the CPU primary.
+
 The [forecast design review](design/forecast-review.md) records proposed controls for the traffic and cadence comparisons.
 
 ## Publication research reports
