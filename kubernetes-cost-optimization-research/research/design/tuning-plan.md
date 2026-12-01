@@ -34,7 +34,11 @@ The **resource** column marks knobs that belong to one resource only.
 
 ## 3. How we pick the winner
 
-**Objective.** Pick the configuration with the largest capacity reduction of E against P, among configurations that meet every harm gate. Score it on cell a even IDs, then confirm it on cell a odd IDs and cells b–c. Writing this objective down before the search keeps the choice from drifting toward whichever metric happens to look best.
+**Objective.** Minimize E's absolute reserved unit-hours among trials that pass the one-sided frequency, excess-volume and change bounds against the registered pooled policy P and both freshness controls. Search on even IDs in a, then check the finalists on odd IDs in a and on b–c.
+
+Fit registered P once per resource on the same development input and training split for the whole sweep. Before evaluating variants, fix the day-21 collection-weeks with a scored registered replay and known original trace requests throughout measured time. For a sweep containing joint trials, take the intersection across the two registered resources. Score each issued schedule on all the registered resource's matured peak observations, including pieces missing cache. Charge registered P for an unscorable collection-week or an inactive resource. A joint trial falls back on both resources if either cannot score the week.
+
+Report absolute reservation for E, registered P and the original requests integrated over the same pieces, percentage reductions against both references, fallback weeks, missing exposure and harms. Rank by increasing reserved unit-hours, or CPU unit-hours + 0.5 × memory unit-hours for every entry in a sweep containing a joint trial. Use the settings digest to break exact ties. Keep the trial-specific E/P comparison for the personalization analysis.
 
 **Search.** Use one stage per knob family, in this order:
 

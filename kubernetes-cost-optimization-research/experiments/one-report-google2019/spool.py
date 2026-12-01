@@ -1,6 +1,7 @@
 """Group unordered export shards on local disk. Fetch usage one instance-week at a time."""
 from collections import Counter
 import json
+import math
 import sqlite3
 from decimal import Decimal
 from functools import lru_cache
@@ -92,6 +93,8 @@ class Spool:
                     f = json.loads(payload, parse_float=str) if isinstance(payload, str) else payload
                     if kind == "instance":
                         instance, event = instance_event(f)
+                        if event[-1] is not None and math.isnan(event[-1]):
+                            event = (*event[:-1], "NaN")
                         self.db.execute("insert into events values (?,?,?,?,?,?,?,?,?)",
                                         (cell, ident, seq, instance, *event))
                         continue
@@ -138,16 +141,21 @@ class Spool:
         for ident in sorted(i for c,i in self.ids if c == cell):
             if include is not None and not include(ident):
                 continue
-            job = StoredJob(self.db, cell, ident,self.observation)
-            sql = "select payload from metadata where cell=? and id=? order by seq"
-            records = (dict(cell=cell, collection_id=ident, kind="collection", payload=p)
-                       for p, in self.db.execute(sql, job.key))
-            load_rows(records, {job.key: job})
-            if not metadata:
-                events = """select instance,time,type,machine,missing,request from events
-                            where cell=? and id=? order by seq"""
-                for instance, *fields in self.db.execute(events, job.key):
-                    event = tuple(fields)
-                    job.events[instance].add(event)
-                    job.event_copies[instance,event] += 1
-            yield job.key, job
+            yield (cell,ident), self.job(cell,ident,metadata)
+
+    def job(self,cell,ident,metadata=False):
+        job = StoredJob(self.db, cell, ident,self.observation)
+        sql = "select payload from metadata where cell=? and id=? order by seq"
+        records = (dict(cell=cell, collection_id=ident, kind="collection", payload=p)
+                   for p, in self.db.execute(sql, job.key))
+        load_rows(records, {job.key: job})
+        if not metadata:
+            events = """select instance,time,type,machine,missing,request from events
+                        where cell=? and id=? order by seq"""
+            for instance, *fields in self.db.execute(events, job.key):
+                if fields[-1]=="NaN":
+                    fields[-1] = float("nan")
+                event = tuple(fields)
+                job.events[instance].add(event)
+                job.event_copies[instance,event] += 1
+        return job

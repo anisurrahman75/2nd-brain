@@ -25,6 +25,14 @@ METHODS = ("P","E","E-fixedK","last-winner","refresh","matched","related","peer3
            "matched-next","Q-grid","Q-cont","p95","p99","last-hour","Autopilot-style","VPA-style")
 
 
+TUNING_METHODS = ("P","E","refresh","matched")
+
+
+@dataclass(slots=True)
+class FinalScores:
+    result: dict
+
+
 @dataclass
 class Closed:
     start: float
@@ -184,7 +192,7 @@ def last_level(schedule):
 
 
 def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive, issue_archive,
-                  development, pdt, shorter, full_hours, compact=False, memory_jobs=None):
+                  development, pdt, shorter, full_hours, compact=False, memory_jobs=None, fixed_score=None):
     joint = memory_jobs is not None
     @cache
     def forecast_profile(p):
@@ -276,7 +284,8 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
         for run in runs:
             run.prev = {}
         for t in (2,3):
-            ids = identities(items(cell, metadata=True),cell,time_at(t)) if t == 3 else {}
+            split_ids = (lambda i:i%2==parity) if compact and cell=="a" and parity is not None else None
+            ids = identities(items(cell, metadata=True, include=split_ids),cell,time_at(t)) if t == 3 else {}
             for run in runs:
                 run.pool = average([r.vector for r in run.prev.values()]) if run.prev else None
                 run.today = {}
@@ -320,7 +329,7 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
                 for index,run in enumerate(runs):
                     arm = index if joint else 0
                     score_job(run, arms[arm], i, cell, t, histories[arm], lambda p:forecast(arm,forecast_profile(p)),
-                              lambda:scorers(arm,forecast_profile(run.profile)), choices[index], archive, issue_archive)
+                              lambda:scorers(arm,forecast_profile(run.profile)), choices[index], archive, issue_archive, fixed_score)
                 if joint and t == 2 and all(i in run.today for run in runs):
                     feature = tuple(x for run in runs for x in run.today[i].feature)
                     for run in runs:
@@ -345,7 +354,7 @@ def issue_policy(run, job, i, cell, t, ids, spread):
         dict.fromkeys(METHODS,pooled),{})
 
 
-def score_job(run, job, i, cell, t, h, forecast, outcomes, choice, archive, issue_archive):
+def score_job(run, job, i, cell, t, h, forecast, outcomes, choice, archive, issue_archive, fixed_score=None):
     profile, prev, pooled = run.profile, run.prev, run.pooled
     s = initial(job,time_at(t)) if t==2 else prev[i].ends["E"]
     starts = {m:(s if t==2 else prev[i].ends[m]) for m in METHODS}
@@ -353,7 +362,8 @@ def score_job(run, job, i, cell, t, h, forecast, outcomes, choice, archive, issu
     if s is None or not h.usable:
         if issue_archive:
             issue_archive(dict(**issue,action="abstain",retained=starts))
-        run.coverage.append((cell,i,t,"abstain",h.running,h.exposure))
+        if not run.compact:
+            run.coverage.append((cell,i,t,"abstain",h.running,h.exposure))
         return
     fc = forecast(profile)
     selected,meta = choice
@@ -374,7 +384,8 @@ def score_job(run, job, i, cell, t, h, forecast, outcomes, choice, archive, issu
     else:
         primary, result = issued_scores(f,fc,schedules,starts,profile,matured_score)
     evaluable = bool(result)
-    run.coverage.append((cell,i,t,"closed" if evaluable else "attrition",f.running,f.exposure))
+    if not run.compact:
+        run.coverage.append((cell,i,t,"closed" if evaluable else "attrition",f.running,f.exposure))
     rec = Closed(s,(log(h.scale),log(h.exposure)),selected,
         MappingProxyType(schedules),result,vector,fc,f,meta,close_scores=close_scores,
         outcome_vector=primary,excluded_us=f.observed_us-closed.observed_us)
@@ -385,20 +396,37 @@ def score_job(run, job, i, cell, t, h, forecast, outcomes, choice, archive, issu
                                        for row in job.meta if len(row) > 5)
     for name in fc.external:
         rec.policy.pop(name)  # A flat or historical rule is independent of P.
-    if t==3 and evaluable:
+    if t==3 and evaluable and not run.compact:
         score_hindsight(rec, prev[i], profile, closed_score, matured_score)
     if archive:
         archive(t, cell, i, rec)
     if not evaluable and not (t==2 and vector):
         return
-    rec.ends = {m:last_level(v) for m,v in schedules.items()}
-    rec.grid_ends = {p:last_level(fc.schedule(p)) for p in profile.grid}
+    if run.compact and t==3:
+        if fixed_score:
+            fixed_score(run.profile,cell,i,job,rec)
+        run.records.append((t,cell,i,FinalScores({m:result[m] for m in TUNING_METHODS})))
+        return
+    interned = {}
+    def ending(schedule):
+        level = last_level(schedule)
+        return interned.setdefault(level,level)
+    rec.ends = {m:ending(v) for m,v in schedules.items()}
+    if not run.compact:
+        rec.grid_ends = {p:ending(fc.schedule(p)) for p in profile.grid}
     rec.used = sum(float(x)*d for _,_,x,d in f.pieces)
     rec.differs = {m:v != schedules["E"] for m,v in schedules.items()}
     if archive or run.compact:
         rec.forecast = None
         rec.actual = replace(f, pieces=[], samples=[], measurements=[], peaks={})
         rec.sched = {}
+    if run.compact:
+        rec.grid_ends = {}
+        rec.outcome_vector = {}
+        rec.result = {}
+        rec.metrics = {}
+        rec.actual = None
+        rec.close_scores = {m:close_scores[m] for m in ("Q-grid","Q-cont")} if vector else {}
     if vector and t == 2:
         run.today[i] = rec
     if evaluable and (not run.compact or t == 3):
@@ -507,7 +535,10 @@ def main(argv=None):
         elif local_cells:
             from local_rows import local_rows
             for cell, directory in local_cells.items():
-                yield from local_rows(directory,cell,scratch,a.smoke_collection)
+                if a.configs and cell=="a" and a.split!="odd":
+                    yield from local_rows(directory,cell,scratch,even_only=True,audited_counts=audited_counts[cell])
+                else:
+                    yield from local_rows(directory,cell,scratch,a.smoke_collection)
         else:
             for path in a.input or a.fixture_input:
                 with path.open() as f:
@@ -518,7 +549,11 @@ def main(argv=None):
                         yield row
     digest = sha256()
     def hashing():
-        for r in source():
+        rows = source()
+        if a.configs:
+            from tuning import partition
+            rows = partition(rows,a.split,audited_counts,filtered_a=bool(local_cells))
+        for r in rows:
             digest.update(json.dumps(r,sort_keys=True, separators=(",",":")).encode()+b"\n")
             yield r
     manifest = json.loads(a.manifest.read_text()) if a.manifest and not local_cells else audited_counts

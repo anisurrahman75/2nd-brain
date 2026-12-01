@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 
 
-def local_rows(directory, cell, scratch, collection=None, cache_windows=False):
+def local_rows(directory, cell, scratch, collection=None, cache_windows=False, even_only=False, audited_counts=None):
     def quote(s):
         return "'" + str(s).replace("'", "''") + "'"
 
@@ -36,6 +36,20 @@ def local_rows(directory, cell, scratch, collection=None, cache_windows=False):
                          FROM {source} u LEFT JOIN read_parquet({sidecar}) w
                          USING ({matcher}))"""
             fields += ",page_cache_memory,cache_linked"
+        expected = None
+        if even_only:
+            # Count expanded copies in the audited whole source and independently
+            # count the selected partition before exporting its payload columns.
+            multiplicity = "copies" if kind=="usage" else "1"
+            count_sql = f"""SELECT coalesce(sum({multiplicity}),0),
+                coalesce(sum({multiplicity}) FILTER (WHERE collection_id%2=0),0)
+                FROM read_parquet({quote(path)})"""
+            total,expected = map(int,subprocess.check_output(
+                [cli,"-batch","-bail","-noheader","-list",":memory:","-c",count_sql],text=True).strip().split("|"))
+            if total!=audited_counts[kind]:
+                raise ValueError(f"audited source count differs for {cell}/{kind}")
+            predicate += (" AND " if predicate else "WHERE ") + "collection_id%2=0"
+        loaded = 0
         sql = f"""SET threads=6; SET memory_limit='12GB'; SET temp_directory={quote(scratch/'spill')};
             COPY (SELECT collection_id,{fields}{copies}
                   FROM {source} {predicate}) TO '/dev/stdout' (FORMAT json);"""
@@ -44,6 +58,7 @@ def local_rows(directory, cell, scratch, collection=None, cache_windows=False):
                 for line in proc.stdout:
                     row = json.loads(line, parse_float=str)
                     copies = row.pop("copies",1)
+                    loaded += copies
                     tagged = dict(cell=cell,kind=kind,collection_id=row.pop("collection_id"),payload=row)
                     for _ in range(copies):
                         yield tagged
@@ -51,3 +66,5 @@ def local_rows(directory, cell, scratch, collection=None, cache_windows=False):
                 proc.stdout.close()
             if proc.wait():
                 raise RuntimeError(f"failed to read {kind} extraction")
+        if expected is not None and loaded!=expected:
+            raise ValueError(f"partition count differs for {cell}/{kind}")

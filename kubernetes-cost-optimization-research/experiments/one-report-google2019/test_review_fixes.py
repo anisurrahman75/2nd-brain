@@ -63,6 +63,8 @@ class ReviewTest(unittest.TestCase):
 
     def test_droplist_recovery(self):
         from test_duckdb_funnel import CLI, EXPERIMENT
+        if not shutil.which(CLI):
+            self.skipTest("local DuckDB CLI required")
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             base = root/"processed/a"

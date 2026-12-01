@@ -29,20 +29,26 @@ def local(h, zone):
 
 
 @lru_cache(None)
-def weight(left,right,bandwidth=1):
+def distance(left,right):
     gap = abs(left[0]-right[0])
+    return min(gap,24-gap) + 12 * (left[1]!=right[1])
+
+
+@lru_cache(None)
+def weight(left,right,bandwidth=1,nearest=0):
     # Fixed-point kernel weights. Each approximation errs by at most one
     # unit in 10**26. All subsequent accumulation and comparisons are exact.
     with localcontext() as context:
         context.prec = 50
-        exponent = -Decimal(min(gap,24-gap))/12 - int(left[1]!=right[1])
+        exponent = Decimal(nearest-distance(left,right))/12
         return int(((exponent / Decimal(str(bandwidth))).exp()*10**26).to_integral_value())
 
 
 def kernel(samples, key, q, bandwidth=1):
     groups = defaultdict(int)
+    nearest = 0 if bandwidth == 1 else min(distance(key,c) for _,c in samples)
     for x, calendar in samples:
-        groups[x] += weight(key, calendar, bandwidth)
+        groups[x] += weight(key, calendar, bandwidth, nearest)
     target = Fraction(str(q)) * sum(groups.values())
     cumulative = 0
     for x, mass in groups.items():  # samples are sorted by CPU

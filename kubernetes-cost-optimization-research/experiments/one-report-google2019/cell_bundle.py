@@ -1,6 +1,7 @@
 """Seal, verify and restore one audited cell without changing downloader inputs."""
 import argparse
 import csv
+import json
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -26,7 +27,8 @@ def payload(directory):
 def verify(directory, cell):
     if directory.is_symlink() or (directory/"manifest.json").is_symlink():
         raise ValueError("invalid bundle symlink")
-    seal = p.read(directory/"manifest.json")
+    manifest = (directory/"manifest.json").read_bytes()
+    seal = json.loads(manifest)
     if seal.get("version") != 1 or seal.get("cell") != cell or seal["files"] != payload(directory):
         raise ValueError(f"sealed bundle hashes differ for {cell}")
     # Cross-check the audit receipts as well as the transport hashes. A seal
@@ -54,7 +56,7 @@ def verify(directory, cell):
                 raise ValueError(f"bundled {resource} {folder} differs from audit")
         if passed["resource"]!=resource or passed["cell"]!=cell or passed["provenance_sha256"]!=receipts.hexdigest():
             raise ValueError("bundled audit provenance differs")
-    return p.digest(directory/"manifest.json")
+    return sha256(manifest).hexdigest()
 
 
 def funnel_files(folder):
@@ -146,7 +148,7 @@ def build(directory, cell):
     p.writejson(directory/"manifest.json",dict(version=1,cell=cell,files=payload(directory)))
 
 
-def publish(dest, cell, source=None):
+def publish(dest, cell, source=None, expected=None):
     if source and source in dest.parents:
         raise ValueError("restore outside the sealed directory")
     if dest.exists():
@@ -155,7 +157,7 @@ def publish(dest, cell, source=None):
     with TemporaryDirectory(dir=dest.parent,prefix=".bundle-") as tmp:
         stage = Path(tmp)/cell
         if source:
-            seal = verify(source,cell)
+            seal = expected or verify(source,cell)
             shutil.copytree(source,stage)
         else:
             stage.mkdir()
@@ -196,6 +198,8 @@ def main():
     parser.add_argument("--out",type=Path)
     parser.add_argument("--sha256",help="expected SHA-256 of the independently retained seal")
     args = parser.parse_args()
+    if args.command=="sensitivities" and args.cell in "defgh":
+        p.verify_freeze()
     directory = args.directory.resolve()
     if args.sha256 and p.digest(directory/"manifest.json") != args.sha256:
         raise ValueError("bundle seal differs from expected SHA-256")
@@ -204,7 +208,7 @@ def main():
     elif args.command=="restore":
         if not args.out:
             parser.error("restore requires --out")
-        print(publish(args.out.resolve(),args.cell,directory))
+        print(publish(args.out.resolve(),args.cell,directory,args.sha256))
     else:
         seal = verify(directory,args.cell)
         if args.command=="verify-live":
@@ -213,7 +217,7 @@ def main():
             if not args.out:
                 parser.error("sensitivities requires --out")
             subprocess.run([sys.executable,"-B",Path(__file__).with_name("memory_sensitivities.py"),
-                            args.cell,directory,args.out,seal],check=True,
+                            args.cell,directory,args.out,args.sha256 or seal],check=True,
                            env=dict(os.environ,ONE_REPORT_RESOURCE="memory"))
         print(seal)
 

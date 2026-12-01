@@ -32,8 +32,13 @@ class EpisodeTest(unittest.TestCase):
                     (30,30,31,5,true,1,NULL)
                 ) v(e,s,t,k,known,peak,assignment)) TO {quote(path)} (FORMAT parquet)""",
                 ":memory:",work,"a")
-            result = oom_proxy(path,work,"a")
+            episodes = work/"episodes.parquet"
+            execute(f"""COPY (SELECT DISTINCT collection_id,instance_index,machine_id machine,episode_start,
+                episode_end FROM read_parquet({quote(path)}) UNION ALL SELECT 1,0,1,10000000000,11000000000)
+                TO {quote(episodes)} (FORMAT parquet)""",":memory:",work,"a")
+            result = oom_proxy(path,work,"a",episodes=episodes)
             self.assertEqual(result["high"],dict(eligible=3,events=2,excluded=1,fraction=2/3))
             self.assertEqual(result["below"],dict(eligible=2,events=1,excluded=2,fraction=.5))
+            self.assertEqual(result["no_index_reasons"],dict(no_contained_window=1,no_valid_assignment=1))
             self.assertAlmostEqual(result["fraction_difference"],1/6)
-            self.assertEqual(result["without_index_window"],1)
+            self.assertEqual(result["without_index_window"],2)

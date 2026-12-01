@@ -43,5 +43,5 @@ SELECT w.collection_id,w.instance_index,w.machine_id,w.start_time,w.end_time,w.c
        e.terminal_type,e.terminal_known
 FROM checked w JOIN ancillary a USING(collection_id,instance_index,machine_id,start_time,end_time)
 LEFT JOIN original_episodes e ON e.collection_id=w.collection_id AND e.instance_index=w.instance_index
-    AND e.machine=w.machine_id AND w.start_time>=e.episode_start AND (e.episode_end IS NULL OR w.start_time<e.episode_end)
+    AND e.machine=w.machine_id AND w.start_time>=e.episode_start AND (e.episode_end IS NULL OR w.end_time<=e.episode_end)
 WHERE w.disposition='accepted') TO '__WINDOWS__' (FORMAT parquet, COMPRESSION zstd);

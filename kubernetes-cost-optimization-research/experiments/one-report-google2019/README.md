@@ -49,7 +49,7 @@ Retain the printed manifest SHA-256 separately. The manifest covers both snapsho
 python3 -B cell_bundle.py verify "$cell" "$archive/$cell" --sha256 "$seal"
 export ONE_REPORT_BUNDLES=/path/to/restored/bundles
 python3 -B cell_bundle.py restore "$cell" "$archive/$cell" --sha256 "$seal" --out "$ONE_REPORT_BUNDLES/$cell"
-python3 -B cell_bundle.py sensitivities "$cell" "$ONE_REPORT_BUNDLES/$cell" --out ../../.state/cache-oom-a.json
+python3 -B cell_bundle.py sensitivities "$cell" "$ONE_REPORT_BUNDLES/$cell" --sha256 "$seal" --out ../../.state/cache-oom-a.json
 for resource in cpu memory; do
   ONE_REPORT_RESOURCE=$resource python3 -B protocol.py full-audit "$cell"
   ONE_REPORT_RESOURCE=$resource python3 -B protocol.py pilot a
@@ -57,6 +57,8 @@ done
 ```
 
 Use a fresh results directory for a repeated pilot. With `ONE_REPORT_BUNDLES` set, full audit verifies the sealed evidence and recomputes the matured instance-week reconciliation and weekly running exposure. Pilot, precision, freeze and confirmation use the same commands and publication gates as the live workflow. Restore b–h under the same root as they become available. Unset the variable when performing a new live extraction. Restoring a bundle recovers the audited analysis inputs. The raw projections for noncandidate jobs cannot be reconstructed from a bundle.
+
+Sensitivity analysis on d–h requires a verified protocol freeze. The analysis reads a private staged copy verified against the retained seal. Allow temporary space for that copy.
 
 The cache analysis fits each registered memory grid schedule on the prior week, then scores the two common-case replays on eligible job-weeks at days 14 and 21. Its JSON includes measured and running duration, invalid or missing cache counts, matched job-weeks, unmatched job counts and grid totals in each arm. The episode analysis reports eligible, excluded and FAIL/KILL counts and fractions by assignment group. A conflicting ancillary value among copies makes that measurement unknown.
 
@@ -103,12 +105,16 @@ Run `python3 -B run.py --synthetic-large 2048 --configs configs.json --split eve
 
 Use `--local-extraction DIR...` for audited development snapshots. With cell a present, all policies fit on its even IDs in the first development week. Cell-a evaluation defaults to even IDs for search and accepts `--split odd` for the check. Cells b and c evaluate all IDs. A b/c-only invocation fits the prior on the supplied cells' development weeks. Tuning rejects d–h and confirmation mode. Configurations share ingestion, reconstructed weeks, forecasts and schedule scores. Each keeps its own prior, issued requests and feedback.
 
+The ranking uses a single registered peak replay per resource, fitted on the development cohort before scoring variants. Its day-21 collection-weeks with known original requests form the fixed population. A mixed or joint sweep uses their intersection across resources. Each trial's `fixed` report gives absolute reserved unit-hours for E, registered P and the original event-time requests on the same matured pieces. It also gives both percentage reductions, observed microseconds, fallback weeks, trial exposure lost and harm bounds. Cache-trained schedules are scored against full peak usage. An unscorable week is charged at registered P, on both resources for a joint trial. A CPU-only trial in a mixed sweep holds memory at registered P.
+
+`ranking` lists zero-based configuration indices in ascending `reserved_objective` order after the upper bounds for frequency, excess volume and changes pass against registered P, refresh and matched on every resource. Every evaluation cell must be represented. Mixed sweeps use CPU + 0.5 × memory reserved unit-hours throughout. Exact ties use the settings digest. The trial-specific E/P and freshness comparisons remain available. The output records the fixed population digest, reference exclusions, partition counts, reference input digests and audited source receipts. Compare ranks within the same resource set, source and split.
+
 Each entry is a JSON object. An empty object selects the registered policy for the process resource. Use `ONE_REPORT_RESOURCE=memory` for a memory-only sweep. The seven-day lookback and the statistical gates are fixed.
 
 | Key | Registered value | Accepted values and use |
 |---|---|---|
 | `taus` | CPU `[0.8,0.9,0.95,0.99]`, memory `[0.95,0.99,0.995,1]` | Strictly increasing positive quantiles through 1. |
-| `second` | CPU `[1,2,4]`, memory `[1,1.1,1.2]` | CPU block counts K must divide 24. K=24 issues the forecast quantile for each hour. Memory uses positive headroom multipliers before ceiling to the request grid. Order breaks second-axis ties. |
+| `second` | CPU `[1,2,4]`, memory `[1,1.1,1.2]` | CPU block counts K must divide 24. K=24 issues the forecast quantile for each hour. Memory uses positive headroom multipliers before ceiling to the request grid. CPU ties prefer the smaller K. Memory ties follow the supplied order. |
 | `memory_block_hours` | 168 | 168, 84 or 24, beginning at issue. Each change incurs the usual penalty. |
 | `eps`, `gamma` | CPU 0.05 or memory 0.01, and 0.005 | Maximum shortfall fraction in [0,1] and nonnegative cost per change. |
 | `n0`, `eta` | 2, 1 | Nonnegative prior pseudo-report count and Q tracker step. |
@@ -137,6 +143,8 @@ Cache runs recompute coverage on the original running denominator. The adjusted 
 
 Each completed trial appends one line to `OUT/tuning-log.ndjson`. Use `--tuning-log PATH` to accumulate several sweeps. Rows carry the configuration and its effective-settings SHA-256, resource input digests, source hashes, UTC date, cells, cell-a parity, development counts, draw count, paired metrics, bootstrap bounds and fixed-sequence gate decisions. Insufficient cohorts are recorded separately. The current invocation also writes `tuning.json`. Use cell a even for search, a odd and b–c for checks.
 
+Single-resource replay batches contain at most two configurations. A joint replay evaluates one pair at a time. Final-week records retain the four method scores used for comparison.
+
 The scratch database stores typed instance events and usage keyed by a compact instance ID and window end. Standard five-minute windows need only their end timestamp. Exceptional starts, exact decimal usage text, arrival order, duplicate counts and matured dispositions survive replay.
 
 Local CPU measurements used Python 3.12.3 on a Ryzen 5 5500U, with ten bootstrap draws and one run per entry. Database sizes include events and indexes. Wall times include generation, hashing, replay, diagnostics and report output. Other local tests ran concurrently.
@@ -146,7 +154,9 @@ Local CPU measurements used Python 3.12.3 on a Ryzen 5 5500U, with ten bootstrap
 | 512 | 271,771 | 47.34 MB | 10.38 MB | 29.23 s | 25.24 s |
 | 2,048 | 562,286 | 100.20 MB | 22.23 MB | 54.42 s | 42.67 s |
 
-On the larger input, a summary-only sweep over `[{}, {"n0":0.5}, {"gamma":0.01}]` took 25.74 s with `--split odd --draws 10` and the same 22.23 MB spool. Scaling by usage rows to **743.5 million** gives **29.4 GB** of scratch and **15.7 hours** for one ordinary replay, or **9.5 hours** for this three-configuration sweep. A sizing stress test shuffled blocks of 8,192 rows (seed 7), used 12-digit collection and machine IDs, 17 fractional digits of usage and a sample rate of .03125. Its 38.22 MB spool projects to **50.5 GB**. These estimates assume the fixture's event-to-usage ratio. Source Parquet, spill and output files need additional space. Shard order, cohort size, matching, policy grids and bootstrap draws can change runtime substantially.
+Before the fixed-reference change, on the larger input, a summary-only sweep over `[{}, {"n0":0.5}, {"gamma":0.01}]` took 25.74 s with `--split odd --draws 10` and the same 22.23 MB spool. Scaling by usage rows to **743.5 million** gives **29.4 GB** of scratch and **15.7 hours** for one ordinary replay, or **9.5 hours** for this three-configuration sweep. A sizing stress test shuffled blocks of 8,192 rows (seed 7), used 12-digit collection and machine IDs, 17 fractional digits of usage and a sample rate of .03125. Its 38.22 MB spool projects to **50.5 GB**. These estimates assume the fixture's event-to-usage ratio. Source Parquet, spill and output files need additional space. Shard order, cohort size, matching, policy grids and bootstrap draws can change runtime substantially.
+
+The paired cache regression uses shuffled fixture seed 12, two scored even-ID collections, one joint cache trial and three bootstrap draws. On a fresh Python process it used 32,832 KiB peak RSS and 286,720 allocated bytes for all files in its temporary directory, including three simultaneous 69,632-byte SQLite spools. The partition SHA-256 was `3e3efb0e4a791a351b8d8bcd235ed1bbd4ff6b8e71fc3ecf228f0da926f776d0`. The canonical sorted JSON source-digest map in `tuning.json` hashed to `a2a079d8676e4ff5bf55ab866a9865a69e610c61846e735def2474e1671381d3` (compact separators). The fixture supplies tagged rows in memory and stubs the Parquet reader and audit. A real deployment must also budget for source files, DuckDB spill and the largest collection. The single-spool extrapolations above apply only to the historical CPU runs.
 
 The 512- and 2,048-collection input SHA-256 values were `25fc23cbb4a4d09caf2a11d2a63024a52346c0fcc2efac43be6c4ab23cb399b1` and `67fd966bed77be929792d302532d952ae8bbb6e7276f5670445010e799e49526`. The wide-input hash was `5261ce14b3b2a62d2f0f10a95613ba4b4779c5b7844a933a381464b9bb58da8b`. Timing-run source SHA-256 was `2117d5843bba6b628668387a058cb131f53c8433b575a3b4ac82d6dde10b91cf` over run.py, spool.py, trace.py, policies.py, resources.py, stats.py and synthetic.py in order.
 

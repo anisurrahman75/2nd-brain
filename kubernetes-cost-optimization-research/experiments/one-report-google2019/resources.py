@@ -135,7 +135,7 @@ def development_profiles(configs, base=PROFILE):
                 if key == "second" and base.name == "cpu" and any(
                         type(k) != int or 24 % k for k in items):
                     raise ValueError("CPU block counts must divide 24")
-                values[key] = tuple(map(float, items)) if key == "taus" else tuple(items)
+                values[key] = tuple(map(float, items)) if key == "taus" else tuple(sorted(items) if base.name == "cpu" else items)
             elif key == "bandwidth" and value <= 0 or key == "recent_shift" and value not in (0,.5,1):
                 raise ValueError(f"invalid {key}")
             elif key == "memory_block_hours" and (base.name != "memory" or type(value) != int or value not in (24,84,168)):
