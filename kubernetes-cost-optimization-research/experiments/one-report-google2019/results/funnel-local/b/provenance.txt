@@ -1,6 +1,0 @@
-cell=b
-zone=America/Chicago
-local_origin=2019-05-01 02:00:00
-duckdb=v1.2.2
-source_sha256=4880eaffaccb2ce44ebe9433ba3d2d1f7461f3df1d0eaa2a3091a9f8607fc08e
-sorted_source_manifest_rows_sha256=eb3903fff10f533a634db3e679c193d5dd361cd6ac3d9633054bf315f16c9255
