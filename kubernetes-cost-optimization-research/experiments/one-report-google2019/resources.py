@@ -34,6 +34,14 @@ class Profile:
     n0: float = 2
     eta: float = 1
 
+    bandwidth: float = 1
+    recent_shift: float = 1
+    memory_block_hours: int = 168
+    per_instance: bool = False
+    prior_pool: str = "cell"
+    min_collections: int = 2
+    observation: str = "peak"
+
     @property
     def exposure_metric(self):
         return "cpu" if self.name=="cpu" else "peak_memory"
@@ -50,7 +58,7 @@ class Profile:
         """Return (hours per request block, headroom multiplier) for the grid's second axis."""
         if self.name == "cpu":
             return 24 // k, Decimal(1)
-        return 168, Decimal(str(k))
+        return self.memory_block_hours, Decimal(str(k))
 
     @cached_property
     def grid(self):
@@ -90,8 +98,9 @@ def active():
 PROFILE = active()
 
 
-def development_profiles(configs):
-    allowed = {"taus", "second", "eps", "gamma", "n0", "eta"}
+def development_profiles(configs, base=PROFILE):
+    allowed = {"taus", "second", "eps", "gamma", "n0", "eta", "bandwidth", "recent_shift", "memory_block_hours",
+               "per_instance", "prior_pool", "min_collections", "observation"}
     if not isinstance(configs, list) or not configs:
         raise ValueError("expected a nonempty configuration list")
     profiles = []
@@ -100,6 +109,19 @@ def development_profiles(configs):
             raise ValueError(f"invalid policy configuration {config!r}")
         values = config.copy()
         for key, value in config.items():
+            if key == "per_instance":
+                if type(value) != bool:
+                    raise ValueError("per_instance must be boolean")
+                continue
+            if key in ("prior_pool", "observation"):
+                options = ("cell", "user", "logical_name") if key == "prior_pool" else (
+                    "peak", "complete_peak", "without_cache")
+                if value not in options or key == "observation" and base.name != "memory":
+                    raise ValueError(f"invalid {key}")
+                continue
+            if key == "recent_shift" and type(value) is bool:
+                values[key] = int(value)
+                continue
             axis = key in ("taus", "second")
             items = value if axis else [value]
             if not isinstance(items, list) or not items or any(
@@ -110,13 +132,19 @@ def development_profiles(configs):
                     raise ValueError(f"invalid {key} grid")
                 if key == "taus" and (items != sorted(items) or max(items) > 1):
                     raise ValueError("taus must increase within (0,1]")
-                if key == "second" and PROFILE.name == "cpu" and any(
+                if key == "second" and base.name == "cpu" and any(
                         type(k) != int or 24 % k for k in items):
                     raise ValueError("CPU block counts must divide 24")
                 values[key] = tuple(map(float, items)) if key == "taus" else tuple(items)
+            elif key == "bandwidth" and value <= 0 or key == "recent_shift" and value not in (0,.5,1):
+                raise ValueError(f"invalid {key}")
+            elif key == "memory_block_hours" and (base.name != "memory" or type(value) != int or value not in (24,84,168)):
+                raise ValueError("invalid memory_block_hours")
+            elif key == "min_collections" and (type(value) != int or value < 1):
+                raise ValueError("invalid min_collections")
             elif value < 0 or key == "eps" and value > 1:
                 raise ValueError(f"invalid {key}")
             elif key in ("eps", "n0", "eta"):
                 values[key] = Fraction(str(value))
-        profiles.append(replace(PROFILE, **values))
+        profiles.append(replace(base, **values))
     return profiles

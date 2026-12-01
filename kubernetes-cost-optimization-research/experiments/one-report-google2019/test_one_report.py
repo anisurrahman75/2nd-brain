@@ -314,7 +314,7 @@ class Review(unittest.TestCase):
         from unittest.mock import patch
         for final, wanted in [(.4,.2),(.400000000000001,.2001),(.399999999999999,.2)]:
             h = Week(ORIGIN,[],{(a,0):(.3 if a<144 else final) for a in range(168)},168,168,Counter())
-            with patch('policies.histogram_targets',return_value={}), patch('policies.kernel',side_effect=lambda s,k,q: .3 if q==.5 else .1):
+            with patch('policies.histogram_targets',return_value={}), patch('policies.kernel',side_effect=lambda s,k,q,bandwidth=1: .3 if q==.5 else .1):
                 self.assertEqual(Forecast(h,time_at(1),ZONES['a']).schedule((.8,1))[0],wanted)
 
     def test_microsecond_coverage(self):

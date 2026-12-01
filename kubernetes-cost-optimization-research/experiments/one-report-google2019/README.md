@@ -103,6 +103,40 @@ Run `python3 -B run.py --synthetic-large 2048 --configs configs.json --split eve
 
 Use `--local-extraction DIR...` for audited development snapshots. With cell a present, all policies fit on its even IDs in the first development week. Cell-a evaluation defaults to even IDs for search and accepts `--split odd` for the check. Cells b and c evaluate all IDs. A b/c-only invocation fits the prior on the supplied cells' development weeks. Tuning rejects d–h and confirmation mode. Configurations share ingestion, reconstructed weeks, forecasts and schedule scores. Each keeps its own prior, issued requests and feedback.
 
+Each entry is a JSON object. An empty object selects the registered policy for the process resource. Use `ONE_REPORT_RESOURCE=memory` for a memory-only sweep. The seven-day lookback and the statistical gates are fixed.
+
+| Key | Registered value | Accepted values and use |
+|---|---|---|
+| `taus` | CPU `[0.8,0.9,0.95,0.99]`, memory `[0.95,0.99,0.995,1]` | Strictly increasing positive quantiles through 1. |
+| `second` | CPU `[1,2,4]`, memory `[1,1.1,1.2]` | CPU block counts K must divide 24. K=24 issues the forecast quantile for each hour. Memory uses positive headroom multipliers before ceiling to the request grid. Order breaks second-axis ties. |
+| `memory_block_hours` | 168 | 168, 84 or 24, beginning at issue. Each change incurs the usual penalty. |
+| `eps`, `gamma` | CPU 0.05 or memory 0.01, and 0.005 | Maximum shortfall fraction in [0,1] and nonnegative cost per change. |
+| `n0`, `eta` | 2, 1 | Nonnegative prior pseudo-report count and Q tracker step. |
+| `bandwidth`, `recent_shift` | 1, 1 | Positive divisor of the calendar kernel exponent, and fraction of the recent median residual added to the forecast (0, 0.5 or 1). JSON false/true select 0/1. |
+| `per_instance` | false | true fits a curve to each instance index observed on all seven lookback days. Other instances, including arrivals, use the collection forecast. |
+| `prior_pool`, `min_collections` | `"cell"`, 2 | `"user"` or `"logical_name"` pools closed development vectors from that cell with a unique matching field as known at issue. Missing, ambiguous or undersized groups use the cell mean. Minimum is a positive integer. |
+| `observation` (memory) | `"peak"` | `"complete_peak"` uses peak on valid paired windows. `"without_cache"` uses max(0, peak − cache) on those windows for training, feedback and scoring. Requires audited memory snapshots with episode-linked windows. |
+| `joint`, `cpu`, `memory` | Single resource | `{"joint":true,"cpu":{...},"memory":{...}}` pairs resource-specific overrides in a CPU process. Each nested object defaults to its registered settings. ρ is fixed at 0.5. |
+
+For example, the following file compares a registered CPU sweep with a paired method. Supply audited snapshots of the same development cells through `--local-extraction CPU_DIR ... --memory-extraction MEM_DIR ...`. Tagged synthetic pairs use `--fixture-input CPU_ROWS --memory-fixture MEM_ROWS`.
+
+```json
+[
+  {},
+  {"joint":true,
+   "cpu":{"second":[1,6,24],"per_instance":true,"prior_pool":"user","min_collections":4},
+   "memory":{"memory_block_hours":24,"observation":"without_cache","recent_shift":false}}
+]
+```
+
+Per-instance sizing keeps the collection's eligibility, scale and vote. Sum each replica's issued request and positive excess over its measured durations. Count each observed replica-hour once, and mark a hit against that replica's schedule. Count distinct hours when any issued replica or fallback request changes, including at issue relative to that method's carried settings. This preserves collection-week change units. External references keep their registered collection schedules.
+
+Grouped priors use week-one lookback and the next closed report from each target cell (even IDs only in a). P keeps the ordinary development fit. E and its freshness controls start at P and apply the target's prior to their respective feedback vectors. A joint fit uses jobs eligible on both resources. Its two costs are reserved unit-hours plus the configured change charge per resource. It minimizes their sum with memory weighted by 0.5. With independent grids and separate risk constraints, the cheapest feasible pair consists of the cheapest feasible choice on each resource. If an update has no feasible pair it carries the pooled policy pair. Matching uses both resources' lookback features and donors with both reports closed. The bootstrap uses the intersection of matured collection outcomes. Combined reservation excludes penalties and is descriptive. CPU and memory retain their individual gates.
+
+Cache runs recompute coverage on the original running denominator. The adjusted run also replays complete-case peak and records matched reservations, unmatched job counts, valid duration and missing-window counts. The OOM proxy uses the original assignment and peak, the first eligible index window per episode and the registered five-minute FAIL/KILL follow-up. Its high and below-assignment fractions describe the selected development split. New memory snapshots carry cache on the original measurement before overlap and placement checks. Older snapshots use the episode-linked sidecar and raise an input error if a window accepted at close lacks audited cache linkage.
+
+Each completed trial appends one line to `OUT/tuning-log.ndjson`. Use `--tuning-log PATH` to accumulate several sweeps. Rows carry the configuration and its effective-settings SHA-256, resource input digests, source hashes, UTC date, cells, cell-a parity, development counts, draw count, paired metrics, bootstrap bounds and fixed-sequence gate decisions. Insufficient cohorts are recorded separately. The current invocation also writes `tuning.json`. Use cell a even for search, a odd and b–c for checks.
+
 The scratch database stores typed instance events and usage keyed by a compact instance ID and window end. Standard five-minute windows need only their end timestamp. Exceptional starts, exact decimal usage text, arrival order, duplicate counts and matured dispositions survive replay.
 
 Local CPU measurements used Python 3.12.3 on a Ryzen 5 5500U, with ten bootstrap draws and one run per entry. Database sizes include events and indexes. Wall times include generation, hashing, replay, diagnostics and report output. Other local tests ran concurrently.

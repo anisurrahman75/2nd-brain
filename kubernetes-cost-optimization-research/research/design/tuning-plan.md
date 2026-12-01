@@ -73,6 +73,27 @@ The maintainer allows changing anything before the freeze (2026-11-30). These ar
 
 Each variant runs through the same scorer and gates. A variant that wins on development data becomes E before the freeze, and the old E stays in the paper as an ablation.
 
+### Sweep configuration and accounting
+
+Supply a JSON array to `run.py --configs`. Each object configures the active CPU or memory replay. `{}` is the registered configuration. The following keys implement §§2 and 4a.
+
+| Configuration key | Meaning and domain |
+|---|---|
+| `taus` | Increasing grid in (0, 1]. |
+| `second` | CPU grid of integer K dividing 24, including 24 for hourly quantiles. Memory grid of positive headroom values. |
+| `memory_block_hours` | 168 (registered), 84 or 24 hours per request block. |
+| `eps`, `gamma` | Feasible risk fraction in [0, 1] and nonnegative charge per change. |
+| `n0`, `eta` | Nonnegative shrinkage strength and tracker step. |
+| `bandwidth`, `recent_shift` | Positive calendar exponent divisor and shift multiplier of 0, 0.5 or 1. Boolean false/true also toggle the shift. |
+| `per_instance` | Boolean, default false. Use each replica's own seven-day history when observed every day, otherwise use the collection curve. |
+| `observation` | Memory peak (default `"peak"`), `"complete_peak"` or `"without_cache"`. The latter two require audited paired peak/cache windows. |
+| `prior_pool`, `min_collections` | `"cell"` (default), `"user"` or `"logical_name"`. A group needs at least this many distinct eligible training collections (positive integer, default 2). Use the cell mean otherwise. |
+| `joint`, `cpu`, `memory` | Set `joint` to true and supply resource overrides in the two nested objects. Requires paired development inputs in a CPU sweep. |
+
+For per-instance schedules, integrate reservation and positive excess against each instance's issued request. Count hits per observed instance-hour. Simultaneous changes across replicas count once per collection at each changed hour, including the fallback template. The single-resource objective retains collection-scale normalization. For joint selection, use reserved unit-hours plus γ per change for each resource, then minimize CPU cost + 0.5 × memory cost subject to both ε bounds. Separate constraints and a Cartesian policy grid make the two feasible component minima exact. At an infeasible update, both arms fall back to P. Pair development and feedback at their respective cutoffs and evaluate on common matured jobs.
+
+Grouped priors use that cell's development reports and issue-time metadata. Keep P fixed and apply the same target prior to E and the freshness controls. Cache-adjusted selection uses the memory extension's complete-case denominator, unadjusted peak companion and descriptive OOM proxy. Each trial records its UTC date, settings digest, input and code digests, development split and gated comparisons in the append-only tuning log. The [experiment README](../../experiments/one-report-google2019/README.md#development-configuration-sweeps) gives the CLI, registered defaults, input requirements and output fields.
+
 ## 5. Cost
 
 - **Compute.** Each configuration is one replay. Before searching, the replay scratch store has to be made compact. The exploratory preview showed that the current JSON-in-SQLite spool needs about 60 GB for 20% of cell a.

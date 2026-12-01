@@ -108,7 +108,16 @@ def reduce_bucket(work, out, cell, bucket, sensitivities=False):
     sql.append("""CREATE OR REPLACE TEMP MACRO segment_stop() AS
                greatest(day_start(28)+600000000,getvariable('max_end'));
                SET VARIABLE max_end=(SELECT max(end_time) FROM usage);""")
-    sql.extend([sql_file("segments.sql"), sql_file("extract_cohort.sql")])
+    cohort = sql_file("extract_cohort.sql")
+    cache_field = ""
+    if sensitivities:
+        # Bind cache to the original measurement before looking at later
+        # overlap or placement. Conflicting duplicate observations are missing.
+        cohort = cohort.replace("/* optional memory aggregate */", """,
+            CASE WHEN count(page_cache_memory)=count(*) AND min(page_cache_memory)=max(page_cache_memory)
+                 THEN min(page_cache_memory) END AS page_cache_memory""")
+        cache_field = ",page_cache_memory"
+    sql.extend([sql_file("segments.sql"),cohort])
     audit = sql_file("extraction_audit.sql")
     for table, token in (("counts", "__COUNTS__"), ("days", "__DAYS__")):
         audit = audit.replace(quote(token), quote(work / table / f"{bucket}.parquet"))
@@ -122,7 +131,7 @@ def reduce_bucket(work, out, cell, bucket, sensitivities=False):
             CASE WHEN possible_top AND active=-1 THEN 1 END AS missing_type,
             CASE WHEN top_level THEN coalesce(effective_cpu,-1) ELSE -1 END AS request_cpu
             FROM segments"""),
-        ("usage", """SELECT collection_id,instance_index,machine_id,start_time,end_time,cpu,sample_rate,copies,
+        ("usage", f"""SELECT collection_id,instance_index,machine_id,start_time,end_time,cpu,sample_rate,copies{cache_field},
             CASE WHEN split_us>0 AND top_level AND effective_cpu>=0 THEN effective_cpu END AS request_cpu,
             zero_us,unknown_us,disposition,
             (disposition='wrong_duration' AND end_time-start_time BETWEEN 1 AND 299999999
@@ -259,6 +268,8 @@ def finish(work, out, audit, cell, shards, candidates, status):
         known_request_at_start_share=ratio(counts.get("known_at_start",0),n),
         any_unknown_request_window_share=ratio(counts.get("any_unknown_windows",0),n),
         observed_proxy_share=ratio(days.get("observed_us",0),days.get("running_us",0)))
+    if (out/"memory-windows").is_dir():
+        metadata["usage_has_page_cache"] = True
     for directory in [audit,out]:
         (directory / "snapshot.json").write_text(json.dumps(metadata,indent=2)+"\n")
 

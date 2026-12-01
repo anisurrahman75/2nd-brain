@@ -29,20 +29,20 @@ def local(h, zone):
 
 
 @lru_cache(None)
-def weight(left,right):
+def weight(left,right,bandwidth=1):
     gap = abs(left[0]-right[0])
     # Fixed-point kernel weights. Each approximation errs by at most one
     # unit in 10**26. All subsequent accumulation and comparisons are exact.
     with localcontext() as context:
         context.prec = 50
         exponent = -Decimal(min(gap,24-gap))/12 - int(left[1]!=right[1])
-        return int((exponent.exp()*10**26).to_integral_value())
+        return int(((exponent / Decimal(str(bandwidth))).exp()*10**26).to_integral_value())
 
 
-def kernel(samples, key, q):
+def kernel(samples, key, q, bandwidth=1):
     groups = defaultdict(int)
     for x, calendar in samples:
-        groups[x] += weight(key, calendar)
+        groups[x] += weight(key, calendar, bandwidth)
     target = Fraction(str(q)) * sum(groups.values())
     cumulative = 0
     for x, mass in groups.items():  # samples are sorted by CPU
@@ -76,8 +76,8 @@ def decayed_percentile(samples, end, half_life, q, load_weighted):
     return max(weights)
 
 
-def histogram_targets(samples):
-    if PROFILE.name == "memory":
+def histogram_targets(samples, profile=PROFILE):
+    if profile.name == "memory":
         return memory_targets(samples)
     # Rzadca et al., sec. 3.2.1, Eq. 1/3. Choose serving p95, 15% fixed margin.
     # Evaluate each 5 min in the past hour. The latest closed window is usable.
@@ -113,46 +113,77 @@ def memory_targets(samples):
             for name, value in (("Autopilot-style", largest), ("VPA-style", vpa))}
 
 
-class Forecast:
-    def __init__(self, history, cutoff, zone):
-        active()
-        if not history.usable or history.start+WEEK != cutoff:
-            raise ValueError("A complete eligible lookback must close at issue")
-        first = (cutoff-ORIGIN)//HOUR-168
+@dataclass(frozen=True)
+class InstanceLevels:
+    fallback: object
+    overrides: tuple
+
+    def last(self):
+        return InstanceLevels(self.fallback[-1], tuple((j, v[-1]) for j,v in self.overrides))
+
+
+class Curve:
+    def __init__(self, peaks, first, zone, profile):
+        self.profile = profile
         self.target = [local(first+168+h,zone) for h in range(168)]
         samples, early, late = [], [], []
-        by_hour = defaultdict(list)
-        for (h,j),x in history.peaks.items():
+        for (h,j),x in peaks.items():
             if not 0 <= h < 168:
                 raise ValueError("History crosses issue")
             s = (x,local(first+h,zone))
             samples.append(s)
             (early if h<144 else late).append(s)
-            by_hour[h].append(x)
         self.samples = sorted(samples)
         early.sort()
         recent_keys = {key for _, key in late}
-        base = {key: kernel(early, key, .5) for key in recent_keys}
+        base = {key: kernel(early, key, .5, profile.bandwidth) for key in recent_keys}
         self.delta = median(Decimal(str(x))-Decimal(str(base[key])) for x,key in late)
+        if profile.recent_shift != 1:
+            self.delta *= Decimal(str(profile.recent_shift))
+        self.cache = {}
+
+    def schedule(self, policy):
+        q,k = policy
+        if q not in self.cache:
+            fit = {t:max(0,Decimal(str(kernel(self.samples,t,q,self.profile.bandwidth)))+self.delta) for t in set(self.target)}
+            self.cache[q] = [fit[t] for t in self.target]
+        v = self.cache[q]
+        width, headroom = self.profile.block(k)
+        def level(x):
+            return rounded(x if headroom == 1 else Decimal(str(x))*headroom)
+        return tuple(x for i in range(0,168,width) for x in [level(max(v[i:i+width]))]*width)
+
+
+class Forecast(Curve):
+    def __init__(self, history, cutoff, zone, profile=PROFILE):
+        active()
+        if not history.usable or history.start+WEEK != cutoff:
+            raise ValueError("A complete eligible lookback must close at issue")
+        first = (cutoff-ORIGIN)//HOUR-168
+        super().__init__(history.peaks, first, zone, profile)
+        by_hour = defaultdict(list)
+        by_instance = defaultdict(dict)
+        for (h,j),x in history.peaks.items():
+            by_hour[h].append(x)
+            if profile.per_instance:
+                by_instance[j][h,j] = x
+        self.instances = {j: Curve(peaks, first, zone, profile)
+                          for j,peaks in by_instance.items()
+                          if len({h//24 for h,_ in peaks}) == 7}
         self.scale = history.scale
         self.external = {
             "p95": (rounded(self.scale),)*168,
             "p99": (rounded(quantile(history.peaks.values(),.99)),)*168,
         }
         self.external["last-hour"] = tuple(rounded(median(by_hour[h])) if by_hour[h] else None for h in range(168))
-        self.external.update(histogram_targets(history.samples))
-        self.cache = {}
+        self.external.update(histogram_targets(history.samples, profile))
 
     def schedule(self, policy):
-        q,k = policy
-        if q not in self.cache:
-            fit = {t:max(0,Decimal(str(kernel(self.samples,t,q)))+self.delta) for t in set(self.target)}
-            self.cache[q] = [fit[t] for t in self.target]
-        v = self.cache[q]
-        width, headroom = PROFILE.block(k)
-        def level(x):
-            return rounded(x if headroom == 1 else Decimal(str(x))*headroom)
-        return tuple(x for i in range(0,168,width) for x in [level(max(v[i:i+width]))]*width)
+        common = super().schedule(policy)
+        if self.profile.per_instance:
+            return InstanceLevels(common, tuple((j, curve.schedule(policy))
+                                               for j,curve in self.instances.items()))
+        return common
 
 
 def external(name, forecast, start):
@@ -183,31 +214,41 @@ class Score:
 
 
 def score(sched,start,week,scale,profile=PROFILE):
-    requests = {v:Decimal(str(v)) for v in set(sched)}
-    def tick(value):
-        scaled = value*10000
-        return int(scaled) if scaled==scaled.to_integral_value() else scaled
-    tick_values = {v:tick(value) for v,value in requests.items()}
-    ticks = tuple(tick_values[v] for v in sched)
-    # The observed starting request and a carried value can be off-grid.
-    changes = sum(a!=b for a,b in zip((Decimal(str(start))*10000,)+ticks,ticks))
+    if isinstance(sched, InstanceLevels):
+        schedules = dict(sched.overrides)
+        default = sched.fallback
+        starts = dict(start.overrides) if isinstance(start, InstanceLevels) else {}
+        common_start = start.fallback if isinstance(start, InstanceLevels) else start
+        # One collection resize epoch even when multiple replicas change together.
+        epochs = set()
+        for j in schedules.keys() | starts.keys() | {None}:
+            values = schedules.get(j, default)
+            previous = starts.get(j, common_start)
+            epochs.update(h for h,(a,b) in enumerate(zip((previous,)+values,values)) if a!=b)
+        changes = len(epochs)
+    else:
+        default, schedules = sched, {}
+        changes = sum(a!=b for a,b in zip((start,)+sched,sched))
+    levels = {v for values in (default,*schedules.values()) for v in values}
+    requests = {v:Decimal(str(v)) for v in levels}
     request_us = dict.fromkeys(requests,0)
     r = 0.
     excess_durations = {}
     observed_us = 0
-    hits = sum(Decimal(str(x))>requests[sched[h]] for (h,_),x in week.peaks.items())
+    hits = sum(Decimal(str(x))>requests[schedules.get(j,default)[h]] for (h,j),x in week.peaks.items())
     excess = []
     previous = None
-    for i,(h,_,x,duration) in enumerate(week.pieces):
-        segment = (week.measurements[i] if week.measurements else i, sched[h])
-        difference = Decimal(str(x))-requests[sched[h]]
+    for i,(h,j,x,duration) in enumerate(week.pieces):
+        requested = schedules.get(j,default)[h]
+        segment = (week.measurements[i] if week.measurements else i, requested)
+        difference = Decimal(str(x))-requests[requested]
         micros = round(duration*HOUR)
         observed_us += micros
         if difference>0:
-            key = (x,sched[h])
+            key = (x,requested)
             excess_durations[key] = excess_durations.get(key,0) + micros
-        request_us[sched[h]] += micros
-        r += sched[h]*duration
+        request_us[requested] += micros
+        r += requested*duration
         if difference>0 and segment != previous:
             excess.append(float(difference))
         previous = segment

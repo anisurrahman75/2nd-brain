@@ -233,6 +233,17 @@ def accepted_readings(job, inst, episodes, lo, hi, shorter, audit, matured=False
             audit["outside_episode"] += 1
             audit["outside_episode_us"] += e-s
             continue
+        observation = getattr(job,"observation","peak")
+        if observation != "peak":
+            value,linked = job.cache_values[rows[i]]
+            if not linked:
+                raise ValueError("closed window missing audited memory linkage")
+            cache = Decimal(value) if value is not None else None
+            if cache is None or not cache.is_finite() or cache < 0:
+                audit["invalid_cache_windows"] += 1
+                continue
+            if observation == "without_cache":
+                cpu = max(Decimal(0),cpu-cache)
         audit["accepted_rows"] += 1
         audit["measured_zero_rows"] += cpu==0
         audit["late_us"] += max(0,lo-s)

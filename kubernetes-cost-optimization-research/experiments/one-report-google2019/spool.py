@@ -9,8 +9,9 @@ from trace import WINDOW, Job, instance_event, load_rows, number
 
 
 class StoredJob(Job):
-    def __init__(self, db, cell, ident):
+    def __init__(self, db, cell, ident, observation="peak"):
         super().__init__()
+        self.observation = observation
         self.db = db
         self.key = (cell, ident)
 
@@ -19,19 +20,31 @@ class StoredJob(Job):
         return self.events.keys() | {i for i, in usage}
 
     def readings(self, instance, after, through, matured=False, shorter=False):
-        query = """select coalesce(start, finish-?), finish, machine, cpu, rate from usage
+        extra = ", cache_value, cache_linked" if self.observation != "peak" else ""
+        query = f"""select coalesce(start, finish-?), finish, machine, cpu, rate{extra} from usage
                    where stream=(select rowid from instances where cell=? and id=? and instance=?)
                    and finish>? and finish<=?"""
         if matured:
             query += " and disposition >= " + ("1" if shorter else "2")
         rows = self.db.execute(query + " order by finish,seq", (WINDOW, *self.key, instance, after, through))
-        counts = Counter((s,e,m,None if cpu is None else Decimal(cpu),rate) for s,e,m,cpu,rate in rows)
+        if self.observation == "peak":
+            counts = Counter((s,e,m,None if cpu is None else Decimal(cpu),rate) for s,e,m,cpu,rate in rows)
+        else:
+            counts = Counter()
+            self.cache_values = {}
+            for s,e,m,cpu,rate,value,linked in rows:
+                window = (s,e,m,None if cpu is None else Decimal(cpu),rate)
+                counts[window] += 1
+                if window in self.cache_values and self.cache_values[window] != (value,linked):
+                    value = None
+                self.cache_values[window] = value,linked
         self.multiplicities = {(instance,r):n for r,n in counts.items() if n>1}
         return counts.keys()
 
 
 class Spool:
-    def __init__(self, path, rows):
+    def __init__(self, path, rows, observation="peak"):
+        self.observation = observation
         self.db = sqlite3.connect(path)
         try:
             # Disposable database, rebuilt from the input after any interruption.
@@ -49,6 +62,9 @@ class Spool:
                 create table instances(cell text,id integer,instance integer,
                     unique(cell,id,instance));
             """)
+            if observation != "peak":
+                self.db.execute("alter table usage add column cache_value text")
+                self.db.execute("alter table usage add column cache_linked integer")
             self.counts = Counter()
             self.ids = set()
             # Wide source IDs occur once per instance. The bounded cache also
@@ -85,12 +101,18 @@ class Spool:
                     start, finish = int(f["start_time"]), int(f["end_time"])
                     disposition = 2 if f.get("disposition","accepted")=="accepted" else int(bool(f.get("shorter_valid")))
                     cpu = f.get("cpu")
-                    yield (stream, finish, seq, None if finish-start == WINDOW else start,
+                    record = (stream, finish, seq, None if finish-start == WINDOW else start,
                            number(f.get("machine_id"), int),
                            None if cpu is None else str(cpu), number(f.get("sample_rate"), float), disposition)
 
+                    if observation != "peak":
+                        value = f.get("page_cache_memory")
+                        record += (None if value is None else str(value),f.get("cache_linked",True))
+                    yield record
+
+            placeholders = ",".join(["?"] * (8 if observation == "peak" else 10))
             with self.db:
-                self.db.executemany("insert into usage values (?,?,?,?,?,?,?,?)", entries())
+                self.db.executemany(f"insert into usage values ({placeholders})", entries())
         except BaseException:
             self.db.close()
             raise
@@ -116,7 +138,7 @@ class Spool:
         for ident in sorted(i for c,i in self.ids if c == cell):
             if include is not None and not include(ident):
                 continue
-            job = StoredJob(self.db, cell, ident)
+            job = StoredJob(self.db, cell, ident,self.observation)
             sql = "select payload from metadata where cell=? and id=? order by seq"
             records = (dict(cell=cell, collection_id=ident, kind="collection", payload=p)
                        for p, in self.db.execute(sql, job.key))

@@ -54,20 +54,20 @@ def interval(values):
     return [quantile(values,.025),quantile(values,.975)]
 
 
-def gate_decision(point, interval, lower, upper, primary):
+def gate_decision(point, interval, lower, upper, primary, profile=PROFILE):
     if interval is None:
         return "inconclusive"
-    limits = tuple(Fraction(str(x)) for x in PROFILE.harm_limits)
+    limits = tuple(Fraction(str(x)) for x in profile.harm_limits)
     if any(x>limit for x,limit in zip(lower,limits)):
         return "excess_harm"
-    if point<=0 or primary and point<Fraction(str(PROFILE.min_reduction)):
+    if point<=0 or primary and point<Fraction(str(profile.min_reduction)):
         return "point_criterion_unmet"
     if interval[0]<=0 or any(x>limit for x,limit in zip(upper,limits)):
         return "inconclusive"
     return "passed"
 
 
-def compare(data, baseline, draws, method="E", denominator=None, family=False, fixed_cells=(), close_time=False):
+def compare(data, baseline, draws, method="E", denominator=None, family=False, fixed_cells=(), close_time=False, profile=PROFILE):
     groups = defaultdict(list)
     clusters = defaultdict(lambda:defaultdict(list))
     for c,i,r in data:
@@ -108,7 +108,7 @@ def compare(data, baseline, draws, method="E", denominator=None, family=False, f
     ci=interval(axes[0]) if None not in axes[0] and point[0] is not None else None
     upper=[quantile(x,.95) if None not in x else None for x in axes[1:]]
     lower=[quantile(x,.05) if None not in x else None for x in axes[1:]]
-    decision=gate_decision(point[0],ci,lower,upper,baseline=="P")
+    decision=gate_decision(point[0],ci,lower,upper,baseline=="P",profile)
     individual=[(r[1]-r[0])/r[-1 if denominator else 1] for v in groups.values()
                 for r in v if r[-1 if denominator else 1]>0]
     return dict(reduction_interval=ci,point=point, upper=upper,

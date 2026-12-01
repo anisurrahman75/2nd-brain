@@ -113,7 +113,7 @@ class ProtocolTest(unittest.TestCase):
                     {{'cpus':avg_cpu,'memory':avg_cpu*2}} maximum_usage,
                     {{'cpus':avg_cpu,'memory':NULL::DOUBLE}} random_sample_usage,
                     CASE WHEN collection_id=2 THEN 1 ELSE avg_cpu END assigned_memory,
-                    CASE WHEN start_time=600000000 THEN NULL ELSE .05 END page_cache_memory FROM '{projected}'
+                    CASE WHEN start_time=600000000+28*86400000000 THEN NULL ELSE .05 END page_cache_memory FROM '{projected}'
                     UNION ALL BY NAME SELECT 8 collection_id,0 collection_type,0 alloc_collection_id,
                        1815000000000::BIGINT start_time,1815300000000::BIGINT end_time,
                        {{'cpus':9.0,'memory':1.0}} average_usage) TO '{raw}' (FORMAT parquet)"""],check=True)
@@ -221,6 +221,16 @@ class ProtocolTest(unittest.TestCase):
             shutil.copy(audit/"passed.json",mem_audit)
             cmd("pilot",resource="memory",error="replays cpu, not memory")
             mem_audit.write_bytes(original_pass)
+            config = root/"configs.json"
+            config.write_text('[{"joint":true,"cpu":{"second":[24]},"memory":{"observation":"without_cache","memory_block_hours":24}}]')
+            mem_snapshot = state/json.loads(original_pass)["snapshot"]
+            subprocess.run([sys.executable,"-B","run.py","--configs",config,"--local-extraction",snapshot,
+                            "--memory-extraction",mem_snapshot,"--out",state/"joint","--split","odd","--draws","2"],
+                           cwd=exp,env=env,check=True)
+            tuned = json.loads((state/"joint/tuning.json").read_text())["summaries"][0]
+            self.assertEqual(tuned["complete_case"]["matched"],2)
+            self.assertLess(tuned["complete_case"]["without_cache"]["E"],tuned["complete_case"]["complete_peak"]["E"])
+            self.assertEqual(tuned["oom_proxy"]["a"]["high"]["events"],29)
             cmd("pilot",resource="memory")
             mem_diag = json.loads((results/"memory/pilot-a/diagnostics.json").read_text())["a"]
             self.assertAlmostEqual(mem_diag["raw_population_peak_memory_hours"],

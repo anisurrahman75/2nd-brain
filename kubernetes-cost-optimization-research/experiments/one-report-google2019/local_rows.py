@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 
 
-def local_rows(directory, cell, scratch, collection=None):
+def local_rows(directory, cell, scratch, collection=None, cache_windows=False):
     def quote(s):
         return "'" + str(s).replace("'", "''") + "'"
 
@@ -26,9 +26,19 @@ def local_rows(directory, cell, scratch, collection=None):
             predicate += (" AND " if predicate else "WHERE ") + "end_time IS NOT NULL"
         copies = ",copies" if kind=="usage" else ""
         fields = ",".join(f'"{col}"' for col in fields.split(","))
+        source = f"read_parquet({quote(path)})"
+        if cache_windows and kind == "usage" and metadata.get("usage_has_page_cache"):
+            fields += ",page_cache_memory,true AS cache_linked"
+        elif cache_windows and kind == "usage":
+            matcher = "collection_id,instance_index,machine_id,start_time,end_time"
+            sidecar = quote(directory/"memory-windows/*.parquet")
+            source = f"""(SELECT u.*, w.page_cache_memory, w.peak IS NOT NULL AS cache_linked
+                         FROM {source} u LEFT JOIN read_parquet({sidecar}) w
+                         USING ({matcher}))"""
+            fields += ",page_cache_memory,cache_linked"
         sql = f"""SET threads=6; SET memory_limit='12GB'; SET temp_directory={quote(scratch/'spill')};
             COPY (SELECT collection_id,{fields}{copies}
-                  FROM read_parquet({quote(path)}) {predicate}) TO '/dev/stdout' (FORMAT json);"""
+                  FROM {source} {predicate}) TO '/dev/stdout' (FORMAT json);"""
         with subprocess.Popen([cli,"-batch","-bail","-c",sql],stdout=subprocess.PIPE,text=True) as proc:
             try:
                 for line in proc.stdout:

@@ -16,9 +16,9 @@ from statistics import pstdev
 from pathlib import Path
 from types import MappingProxyType
 
-from policies import (ZONES, Forecast, average, choose, external, score, shrink,
+from policies import (ZONES, Forecast, InstanceLevels, average, choose, external, score, shrink,
                       snap, track)
-from resources import PROFILE, Profile, development_profiles
+from resources import PROFILE, PROFILES, Profile
 from trace import HOUR, frequency_hours, identities, initial, load_rows, time_at, week, matured_outcome
 
 METHODS = ("P","E","E-fixedK","last-winner","refresh","matched","related","peer3",
@@ -45,7 +45,7 @@ class Closed:
     used: float = 0.
 
 
-def evaluator(fc, truth):
+def evaluator(fc, truth, joint=False):
     @cache
     def base(schedule, start):
         return score(schedule, start, truth, fc.scale)
@@ -53,6 +53,8 @@ def evaluator(fc, truth):
     @cache
     def evaluate(schedule, start, gamma):
         result = base(schedule, start)
+        if joint:
+            return replace(result, cost=result.r + gamma * result.changes)
         if gamma == PROFILE.gamma:
             return result
         cost = result.r / (float(fc.scale) * truth.exposure) + gamma * result.changes
@@ -160,6 +162,7 @@ class PolicyRun:
     compact: bool = False
     dev: list = field(default_factory=list)
     prior: dict = field(default_factory=dict)
+    groups: dict = field(default_factory=lambda: defaultdict(list))
     pooled: tuple = ()
     prev: dict = field(default_factory=dict)
     pool: dict = field(default_factory=dict)
@@ -168,8 +171,26 @@ class PolicyRun:
     coverage: list = field(default_factory=list)
 
 
+def prior_group(job, mode, cutoff):
+    column = {"user":1, "logical_name":2}.get(mode)
+    if column is not None:
+        values = {row[column] for row in job.meta if row[0] <= cutoff and row[column]}
+        if len(values) == 1:
+            return values.pop()
+
+
+def last_level(schedule):
+    return schedule.last() if isinstance(schedule, InstanceLevels) else schedule[-1]
+
+
 def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive, issue_archive,
-                  development, pdt, shorter, full_hours, compact=False):
+                  development, pdt, shorter, full_hours, compact=False, memory_jobs=None):
+    joint = memory_jobs is not None
+    @cache
+    def forecast_profile(p):
+        return replace(PROFILES[p.name],bandwidth=p.bandwidth,recent_shift=p.recent_shift,
+                       per_instance=p.per_instance,memory_block_hours=p.memory_block_hours)
+
     def history(job, t):
         return week(job,t,shorter=shorter)
 
@@ -183,32 +204,71 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
             return jobs.items_for(cell, metadata, include)
         return ((key, jobs[key]) for key in sorted(jobs) if key[0] == cell and (include is None or include(key[1])))
 
+    def paired_items(cell, include):
+        if not joint:
+            for key,job in items(cell,include=include):
+                yield key,(job,)
+            return
+        def common(i):
+            return (cell,i) in jobs.ids and (cell,i) in memory_jobs.ids and (include is None or include(i))
+        for (key,cpu),(other,mem) in zip(items(cell,include=common),
+                memory_jobs.items_for(cell,include=common),strict=True):
+            if key != other:
+                raise ValueError("joint collection mismatch")
+            yield key,(cpu,mem)
+
     runs = [PolicyRun(profile, compact) for profile in profiles]
+    if any(p != PROFILE for p in profiles) and set((*fit_cells,*evaluation_cells)) - set("abc"):
+        raise ValueError("non-default configurations require development cells")
     xs = []
     counts = {}
-    for cell in fit_cells:
+    training_cells = dict.fromkeys((*fit_cells, *evaluation_cells)) if any(
+        p.prior_pool != "cell" for p in profiles) else fit_cells
+    for cell in training_cells:
         counts[cell] = 0
-        for (_, i), job in items(cell, include=(lambda i: i%2 == 0) if cell == "a" else None):
-            h = history(job, 0)
-            start = initial(job,time_at(1))
-            if not h.usable or start is None:
+        for (_,i), arms in paired_items(cell,(lambda i:i%2==0) if cell=="a" else None):
+            histories = [history(job,0) for job in arms]
+            starts = [initial(job,time_at(1)) for job in arms]
+            if None in starts or not all(h.usable for h in histories):
                 continue
-            f = Forecast(h,time_at(1),"America/Los_Angeles" if pdt else ZONES[cell])
-            t = outcome(job,1)
-            if t.covered and t.peaks:
-                counts[cell] += 1
-                evaluate = evaluator(f, t)
-                for run in runs:
-                    run.dev.append({p:evaluate(f.schedule(p),start,run.profile).pair for p in run.profile.grid})
-                xs.append((log(h.scale),log(h.exposure)))
+            truths = [outcome(job,1) for job in arms]
+            if not all(t.covered and t.peaks for t in truths):
+                continue
+            counts[cell] += 1
+            @cache
+            def training_fit(arm,shape):
+                fc = Forecast(histories[arm],time_at(1),"America/Los_Angeles" if pdt else ZONES[cell],shape)
+                return fc,evaluator(fc,truths[arm],joint)
+
+            for index,run in enumerate(runs):
+                arm = index if joint else 0
+                job,start = arms[arm],starts[arm]
+                profile = run.profile
+                if cell not in fit_cells and profile.prior_pool == "cell":
+                    continue
+                f,evaluate = training_fit(arm,forecast_profile(profile))
+                vector = {p:evaluate(f.schedule(p),start,profile).pair for p in profile.grid}
+                if cell in fit_cells:
+                    run.dev.append(vector)
+                if profile.prior_pool != "cell":
+                    run.groups[cell,None].append(vector)
+                    group = prior_group(job,profile.prior_pool,time_at(1))
+                    if group is not None:
+                        run.groups[cell,group].append(vector)
+            if cell in fit_cells:
+                xs.append(tuple(x for h in histories for x in (log(h.scale),log(h.exposure))))
     if development is not None:
         development.update(counts)
+    if compact and not all(counts.values()):
+        return [(None,[],[]) for run in runs]
     if fit_cells != "a" and not all(counts.values()):
         raise ValueError(f"Empty required development stratum {counts}; record a protocol decision")
     if not xs:
         raise ValueError("No evaluable monolithic development week")
     for run in runs:
         run.prior = average(run.dev)
+        run.groups = {key:average(v) for key,v in run.groups.items()
+                      if key[1] is None or len(v) >= run.profile.min_collections}
         run.dev.clear()
         run.pooled, _ = choose(run.prior, profile=run.profile)
     spread = [pstdev(a) for a in zip(*xs)]
@@ -223,30 +283,69 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
             # Feedback eligibility is determined solely by the measured week.
             include = runs[0].prev.__contains__ if t == 3 else (
                 lambda i: cell != "a" or parity is None or i%2 == parity)
-            for (c,i),job in items(cell, include=include):
-                h = history(job,t-1)
+            for (c,i),arms in paired_items(cell,include):
+                histories = [history(job,t-1) for job in arms]
+                if joint and (not all(h.usable for h in histories) or
+                              t == 2 and any(initial(job,time_at(t)) is None for job in arms)):
+                    continue
                 @cache
-                def forecast():
-                    return Forecast(h,time_at(t),"America/Los_Angeles" if pdt else ZONES[cell])
+                def forecast(arm,profile):
+                    return Forecast(histories[arm],time_at(t),"America/Los_Angeles" if pdt else ZONES[cell],profile)
                 @cache
-                def outcomes():
-                    closed = history(job,t)
-                    f = matured_outcome(job,closed,shorter)
+                def outcomes(arm):
+                    closed = history(arms[arm],t)
+                    f = matured_outcome(arms[arm],closed,shorter)
                     if full_hours:
                         closed.peaks = frequency_hours(closed)
                         if f is not closed:
                             f.peaks = frequency_hours(f)
-                    evaluate = evaluator(forecast(), closed)
-                    return closed, f, evaluate, evaluate if f is closed else evaluator(forecast(), f)
-                for run in runs:
-                    score_job(run, job, i, cell, t, h, forecast, outcomes, ids, spread,
-                              archive, issue_archive)
+                    return closed, f
+                @cache
+                def scorers(arm,shape):
+                    closed,f = outcomes(arm)
+                    fc = forecast(arm,shape)
+                    first = evaluator(fc,closed,joint)
+                    return closed,f,first,first if f is closed else evaluator(fc,f,joint)
+                choices = [issue_policy(run,arms[index if joint else 0],i,cell,t,ids,spread)
+                           for index,run in enumerate(runs)]
+                if joint and t == 3:
+                    # The feasible set is a Cartesian product. Positive rho leaves
+                    # the two component minima unchanged. An empty factor makes
+                    # the pair infeasible and activates the common fallback.
+                    for m in ("E","E-fixedK","last-winner","refresh","matched","matched-next","peer3","related"):
+                        if any(meta.get(m+"_fallback") for _,meta in choices):
+                            for run,(selected,meta) in zip(runs,choices):
+                                selected[m] = run.pooled
+                                meta[m+"_fallback"] = True
+                for index,run in enumerate(runs):
+                    arm = index if joint else 0
+                    score_job(run, arms[arm], i, cell, t, histories[arm], lambda p:forecast(arm,forecast_profile(p)),
+                              lambda:scorers(arm,forecast_profile(run.profile)), choices[index], archive, issue_archive)
+                if joint and t == 2 and all(i in run.today for run in runs):
+                    feature = tuple(x for run in runs for x in run.today[i].feature)
+                    for run in runs:
+                        run.today[i].feature = feature
             for run in runs:
                 run.prev = run.today
+            if joint and t == 2:
+                common = runs[0].prev.keys() & runs[1].prev.keys()
+                for run in runs:
+                    run.prev = {i:r for i,r in run.prev.items() if i in common}
     return [(r.pooled, r.records, r.coverage) for r in runs]
 
 
-def score_job(run, job, i, cell, t, h, forecast, outcomes, ids, spread, archive, issue_archive):
+def issue_policy(run, job, i, cell, t, ids, spread):
+    profile, prev, pooled = run.profile, run.prev, run.pooled
+    prior = run.prior
+    if profile.prior_pool != "cell":
+        group = prior_group(job,profile.prior_pool,time_at(t))
+        prior = run.groups.get((cell,group),run.groups.get((cell,None),prior))
+    return decide(i,prev,prior,pooled,run.pool,ids,spread,
+        dict.fromkeys(("Q-grid","Q-cont"),pooled[0]),profile) if t==3 else (
+        dict.fromkeys(METHODS,pooled),{})
+
+
+def score_job(run, job, i, cell, t, h, forecast, outcomes, choice, archive, issue_archive):
     profile, prev, pooled = run.profile, run.prev, run.pooled
     s = initial(job,time_at(t)) if t==2 else prev[i].ends["E"]
     starts = {m:(s if t==2 else prev[i].ends[m]) for m in METHODS}
@@ -256,10 +355,8 @@ def score_job(run, job, i, cell, t, h, forecast, outcomes, ids, spread, archive,
             issue_archive(dict(**issue,action="abstain",retained=starts))
         run.coverage.append((cell,i,t,"abstain",h.running,h.exposure))
         return
-    fc = forecast()
-    selected,meta = decide(i,prev,run.prior,pooled,run.pool,ids,spread,
-        dict.fromkeys(("Q-grid","Q-cont"),pooled[0]),profile) if t==3 else (
-        dict.fromkeys(METHODS,pooled),{})
+    fc = forecast(profile)
+    selected,meta = choice
     schedules = {m:(external(m,fc,starts[m]) if m in fc.external else fc.schedule(selected[m]))
                  for m in METHODS}
     if t==2:
@@ -270,7 +367,7 @@ def score_job(run, job, i, cell, t, h, forecast, outcomes, ids, spread, archive,
             grid_start=starts["E"],policy={m:p for m,p in selected.items() if m not in fc.external},
             grid={str(p):transitions(fc.schedule(p)) for p in profile.grid},
             issued={m:transitions(v) for m,v in schedules.items()}))
-    closed, f, closed_score, matured_score = outcomes()
+    closed,f,closed_score,matured_score = outcomes()
     vector, close_scores = issued_scores(closed,fc,schedules,starts,profile,closed_score)
     if f is closed:
         primary, result = vector, close_scores.copy()
@@ -294,8 +391,8 @@ def score_job(run, job, i, cell, t, h, forecast, outcomes, ids, spread, archive,
         archive(t, cell, i, rec)
     if not evaluable and not (t==2 and vector):
         return
-    rec.ends = {m:v[-1] for m,v in schedules.items()}
-    rec.grid_ends = {p:fc.schedule(p)[-1] for p in profile.grid}
+    rec.ends = {m:last_level(v) for m,v in schedules.items()}
+    rec.grid_ends = {p:last_level(fc.schedule(p)) for p in profile.grid}
     rec.used = sum(float(x)*d for _,_,x,d in f.pieces)
     rec.differs = {m:v != schedules["E"] for m,v in schedules.items()}
     if archive or run.compact:
@@ -306,37 +403,6 @@ def score_job(run, job, i, cell, t, h, forecast, outcomes, ids, spread, archive,
         run.today[i] = rec
     if evaluable and (not run.compact or t == 3):
         run.records.append((t,cell,i,rec))
-
-
-def tune(jobs, configs, profiles, audited_counts, args, synthetic, fingerprint):
-    from stats import compare, writejson
-
-    cells = sorted({cell for cell, kind in jobs.counts})
-    if not cells or set(cells) - set("abc"):
-        raise ValueError("tuning requires development cells a through c")
-    if audited_counts and set(cells) != set(audited_counts):
-        raise ValueError("loaded cells differ from audited snapshots")
-    for cell, expected in audited_counts.items():
-        if {kind: jobs.counts[cell, kind] for kind in expected} != expected:
-            raise ValueError(f"loaded counts differ from audit for {cell}")
-    fit = "a" if "a" in cells else cells
-    development = {}
-    results = _replay_cohort(jobs, profiles, fit, cells, int(args.split == "odd"),
-        None, None, development, args.pdt, args.shorter, args.full_hours, compact=True)
-    summaries = []
-    for config, profile, (pooled, records, _) in zip(configs, profiles, results):
-        paired = [(cell,i,r) for t,cell,i,r in records if t == 3]
-        if {cell for cell,i,r in paired} != set(cells):
-            raise ValueError("no paired tuning outcomes for a required development cell")
-        settings = {key: getattr(profile, key) for key in ("taus", "second", "eps", "gamma", "n0", "eta")}
-        summaries.append(dict(config=config, settings=settings, pooled=pooled, paired=len(paired),
-                              comparison=compare(paired, "P", args.draws)))
-    writejson(args.out/"tuning.json", dict(resource=PROFILE.name, synthetic=synthetic,
-        development=development, cells=cells, split=args.split or "even",
-        input_sha256=fingerprint, draws=args.draws,
-        code_sha256={p.name: sha256(p.read_bytes()).hexdigest() for p in Path(__file__).parent.glob("*.py")},
-        variants=dict(shorter=args.shorter, full_hours=args.full_hours, pdt=args.pdt),
-        summaries=summaries))
 
 
 @contextmanager
@@ -373,6 +439,9 @@ def main(argv=None):
     p.add_argument("--shorter",action="store_true")
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--configs", type=Path, help="development-only JSON list of policy overrides")
+    p.add_argument("--memory-extraction", nargs="+",type=Path,help="audited memory companions for joint CPU sweeps")
+    p.add_argument("--memory-fixture", nargs="+",type=Path,help="tagged memory companions for joint fixture sweeps")
+    p.add_argument("--tuning-log",type=Path,help="append one JSON line per configuration")
     p.add_argument("--split", choices=["even", "odd"], help="cell-a tuning evaluation IDs (default even)")
     p.add_argument("--phase",choices=["pilot","confirm"], default="pilot")
     p.add_argument("--draws",type=int,default=10000)
@@ -383,9 +452,17 @@ def main(argv=None):
         p.error("--split requires --configs")
     if a.configs and (a.phase != "pilot" or a.input_smoke or a.diagnostics_only or a.manifest):
         p.error("--configs requires development scoring")
+    if (a.memory_extraction or a.memory_fixture or a.tuning_log) and not a.configs:
+        p.error("tuning inputs require --configs")
     if a.configs:
+        from tuning import parse_configs, sweep
         configs = json.loads(a.configs.read_text())
-        profiles = development_profiles(configs)
+        profiles = parse_configs(configs)
+        joint = any(len(pair)==2 for pair in profiles)
+        if bool(a.memory_extraction or a.memory_fixture) != joint:
+            p.error("joint configs require a companion memory input")
+        if a.memory_extraction and not a.local_extraction or a.memory_fixture and not a.fixture_input:
+            p.error("pair local snapshots with snapshots or fixture shards with fixture shards")
     if a.draws < 1:
         p.error("--draws must be positive")
     synthetic = bool(a.synthetic or a.synthetic_large is not None or a.fixture_input)
@@ -436,8 +513,8 @@ def main(argv=None):
                 with path.open() as f:
                     for line in f:
                         row = json.loads(line,parse_float=str)
-                        if a.phase=="pilot" and row["cell"]!="a":
-                            raise ValueError("pilot input requires only cell a")
+                        if a.phase=="pilot" and row["cell"] not in set("abc" if a.configs else "a"):
+                            raise ValueError("unexpected development cell" if a.configs else "pilot input requires only cell a")
                         yield row
     digest = sha256()
     def hashing():
@@ -453,7 +530,8 @@ def main(argv=None):
         jobs = Spool(scratch/"rows.db", hashing())
         if a.configs:
             with closing(jobs.db):
-                tune(jobs, configs, profiles, audited_counts, a, synthetic, digest.hexdigest())
+                sweep(jobs, configs, profiles, audited_counts, a, synthetic, digest.hexdigest(),
+                      local_cells,scratch,_replay_cohort)
             return
         if a.input_smoke:
             with closing(jobs.db):

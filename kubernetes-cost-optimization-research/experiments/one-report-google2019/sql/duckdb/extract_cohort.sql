@@ -3,7 +3,7 @@ CREATE TEMP MACRO valid_bounds(s,e) AS (e>s AND e<9223372036854775807);
 CREATE TEMP TABLE windows AS
 WITH copies AS (
     SELECT collection_id,instance_index,machine_id,start_time,end_time,cpu,sample_rate,
-           count(*) AS copies FROM usage GROUP BY ALL
+           count(*) AS copies /* optional memory aggregate */ FROM usage GROUP BY ALL
 ), ordered AS (
     SELECT *, max(end_time) FILTER (WHERE valid_bounds(start_time,end_time)) OVER
               (stream ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev_end,

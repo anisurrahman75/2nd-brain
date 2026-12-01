@@ -2,6 +2,8 @@
 from collections import Counter
 from contextlib import ExitStack, closing
 import json
+import os
+import subprocess
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -16,12 +18,33 @@ from sql.duckdb.run import execute, quote, ZONES
 from trace import initial, time_at, week
 
 
-def oom_proxy(rows, work, cell):
+def snapshot_query(sql,work):
+    cli = os.getenv("DUCKDB",Path(__file__).resolve().parents[2]/".state/bin/duckdb")
+    return subprocess.check_output([cli,"-batch","-bail","-noheader","-list",":memory:"],
+        input=f"SET threads=6; SET memory_limit='12GB'; SET temp_directory={quote(work/'spill')};"+sql,
+        text=True).strip()
+
+
+def cache_counts(snapshot,work,parity):
+    rows = snapshot/"memory-windows/*.parquet"
+    selected = "" if parity is None else f" WHERE collection_id%2={int(parity)}"
+    valid = "isfinite(peak) AND peak>=0 AND isfinite(page_cache_memory) AND page_cache_memory>=0"
+    counts = json.loads(snapshot_query(f"""COPY (SELECT count(*) accepted_windows,
+        count(*)-count(*) FILTER (WHERE {valid}) missing_or_invalid_windows,
+        coalesce(sum(end_time-start_time) FILTER (WHERE {valid}),0) measured_us
+        FROM read_parquet({quote(rows)}) {selected}) TO '/dev/stdout' (FORMAT json)""",work))
+    counts["invalid_peak_windows"] = int(snapshot_query(f"""SELECT count(*) FILTER (WHERE disposition='invalid_cpu')
+        FROM read_parquet({quote(snapshot/'usage/*.parquet')}) {selected}""",work))
+    return counts
+
+
+def oom_proxy(rows, work, cell, parity=None):
+    selected = "" if parity is None else f" WHERE collection_id%2={int(parity)}"
     # A later terminal only establishes event-free follow-up when measurements
     # cover the next five minutes. A recorded earlier competing event closes it.
-    result = execute(f"""COPY (WITH ordered AS (
+    result = snapshot_query(f"""COPY (WITH ordered AS (
         SELECT *,lead(start_time) OVER (PARTITION BY collection_id,instance_index,machine_id,episode_start
-            ORDER BY start_time) AS next_start FROM read_parquet({quote(rows)})
+            ORDER BY start_time) AS next_start FROM read_parquet({quote(rows)}) {selected}
     ), first_window AS (
         SELECT *,peak>=assigned_memory AS high FROM ordered
         WHERE assigned_memory>0 AND isfinite(assigned_memory)
@@ -34,16 +57,15 @@ def oom_proxy(rows, work, cell):
         FROM first_window
     ) SELECT high,countif(eligible) eligible,countif(NOT eligible) excluded,
         countif(eligible AND terminal_type IN (5,7) AND terminal_time<=end_time+300000000) events
-        FROM classified GROUP BY high) TO '/dev/stdout' (FORMAT json)""",":memory:",work,cell)
+        FROM classified GROUP BY high) TO '/dev/stdout' (FORMAT json)""",work)
     report = {name:dict(eligible=0,excluded=0,events=0,fraction=None) for name in ("high","below")}
     for line in result.splitlines():
         group = json.loads(line)
         name = "high" if group.pop("high") else "below"
         report[name] = dict(group,fraction=group["events"]/group["eligible"] if group["eligible"] else None)
-    report["without_index_window"] = int(execute(f"""SELECT count(*) FROM
-        (SELECT collection_id,instance_index,machine_id,episode_start FROM read_parquet({quote(rows)})
-         GROUP BY ALL HAVING count(*) FILTER (WHERE assigned_memory>0 AND isfinite(assigned_memory))=0)""",
-         ":memory:",work,cell))
+    report["without_index_window"] = int(snapshot_query(f"""SELECT count(*) FROM
+        (SELECT collection_id,instance_index,machine_id,episode_start FROM read_parquet({quote(rows)}) {selected}
+         GROUP BY ALL HAVING count(*) FILTER (WHERE assigned_memory>0 AND isfinite(assigned_memory))=0)""",work))
     high, below = (report[name]["fraction"] for name in ("high","below"))
     report["fraction_difference"] = high-below if high is not None and below is not None else None
     return report
@@ -70,12 +92,12 @@ def cache_replay(snap, work, cell):
             (folder/"usage").mkdir(parents=True)
             for name in ("snapshot.json","collection.parquet","instance"):
                 (folder/name).symlink_to(snap/name)
-            value = "peak" if arm=="peak" else "greatest(0,peak-page_cache_memory)"
+            value = "w.peak" if arm=="peak" else "greatest(0,w.peak-w.page_cache_memory)"
             for shard in sorted((snap/"memory-windows").glob("*.parquet")):
                 execute(f"""COPY (SELECT u.* REPLACE ({value} AS cpu) FROM
                     read_parquet({quote(snap/'usage'/shard.name)}) u JOIN read_parquet({quote(shard)}) w
                     USING(collection_id,instance_index,machine_id,start_time,end_time)
-                    WHERE disposition='accepted' AND {valid}) TO {quote(folder/'usage'/shard.name)}
+                    WHERE u.disposition='accepted' AND isfinite(w.page_cache_memory) AND w.page_cache_memory>=0) TO {quote(folder/'usage'/shard.name)}
                     (FORMAT parquet)""",":memory:",work,cell)
             spool = Spool(folder/"rows.db",local_rows(folder,cell,folder))
             stack.enter_context(closing(spool.db))
