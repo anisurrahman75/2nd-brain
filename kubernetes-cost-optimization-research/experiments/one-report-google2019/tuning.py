@@ -141,6 +141,8 @@ def sweep(jobs,configs,profiles,counts,args,synthetic,fingerprint,local_cells,sc
     context = dict(resource=PROFILE.name,synthetic=synthetic,cells=cells,split=split,
                    input_sha256=fingerprint,draws=args.draws,code_sha256=code,
                    variants=dict(shorter=args.shorter,full_hours=args.full_hours,pdt=args.pdt))
+    if getattr(args, "tuning_stage", None):
+        context["stage"] = args.tuning_stage
     groups = defaultdict(list)
     for index,pair in enumerate(profiles):
         groups[len(pair),pair[-1].observation,any(p.prior_pool!="cell" for p in pair)].append(index)
@@ -176,7 +178,7 @@ def sweep(jobs,configs,profiles,counts,args,synthetic,fingerprint,local_cells,sc
             return banks[key]
 
         registered = {}
-        for base in ((CPU,MEMORY) if any(len(pair)==2 for pair in profiles) else (PROFILE,)):
+        for base in ((CPU,MEMORY) if getattr(args, "paired_reference", False) or any(len(pair)==2 for pair in profiles) else (PROFILE,)):
             pop = FixedPopulation(base,bank(base),args.shorter,args.full_hours)
             pop.pooled = replay(bank(base),[base],fit,cells,int(split=="odd"),None,None,{},
                 args.pdt,args.shorter,args.full_hours,compact=True,fixed_score=pop.register)[0][0]
@@ -194,11 +196,18 @@ def sweep(jobs,configs,profiles,counts,args,synthetic,fingerprint,local_cells,sc
         context["source_audits"] = {name:{c:sha256((audit_dir(c,name)/"passed.json").read_bytes()).hexdigest()
                                           for c in cells} for name in registered} if local_cells else {}
 
+        cell_keys = {c: [key for key in keys_fixed if key[0] == c] for c in cells} if context.get("stage") == "check" else {}
+
         def record(i,summary):
             fixed = {}
             for name,pop in registered.items():
                 arm = next((p for p in profiles[i] if p.name==name),None)
-                fixed[name] = pop.report(keys_fixed,trial.get(id(arm),{}),args.draws)
+                entries = trial.get(id(arm), {})
+                fixed[name] = pop.report(keys_fixed, entries, args.draws)
+                if context.get("stage") == "check":
+                    by_cell = summary.setdefault("fixed_by_cell", {})
+                    for c in cells:
+                        by_cell.setdefault(c, {})[name] = pop.report(cell_keys[c], entries, args.draws)
             summary["fixed"] = fixed
             summary["reserved_objective"] = sum(r["trial_E"]*(.5 if name=="memory" and len(fixed)>1 else 1)
                                                 for name,r in fixed.items())
@@ -280,4 +289,6 @@ def sweep(jobs,configs,profiles,counts,args,synthetic,fingerprint,local_cells,sc
                     record(i,summary)
     ranking = sorted((i for i,s in enumerate(summaries) if s["eligible_to_rank"]),
                      key=lambda i:(summaries[i]["reserved_objective"],summaries[i]["config_sha256"]))
-    writejson(args.out/"tuning.json",dict(context,ranking=ranking,development=summaries[0]["development"],summaries=summaries))
+    pending = args.out/"tuning.json.tmp"
+    writejson(pending,dict(context,ranking=ranking,development=summaries[0]["development"],summaries=summaries))
+    pending.replace(args.out/"tuning.json")

@@ -4,11 +4,18 @@ import os
 from pathlib import Path
 import subprocess
 
+from sql.duckdb.run import quote
+
+
+def duckdb_settings(scratch):
+    threads = int(os.environ.get("ONE_REPORT_DUCKDB_THREADS", 6))
+    if threads < 1:
+        raise ValueError("ONE_REPORT_DUCKDB_THREADS must be positive")
+    memory = quote(os.environ.get("ONE_REPORT_DUCKDB_MEMORY", "12GB"))
+    return f"SET threads={threads}; SET memory_limit={memory}; SET temp_directory={quote(scratch/'spill')};"
+
 
 def local_rows(directory, cell, scratch, collection=None, cache_windows=False, even_only=False, audited_counts=None):
-    def quote(s):
-        return "'" + str(s).replace("'", "''") + "'"
-
     projection = {
         "collection": "time,user,collection_logical_name,parent_collection_id,vertical_scaling,alloc_collection_id",
         "instance": "instance_index,machine_id,time,type,missing_type,request_cpu",
@@ -41,7 +48,7 @@ def local_rows(directory, cell, scratch, collection=None, cache_windows=False, e
             # Count expanded copies in the audited whole source and independently
             # count the selected partition before exporting its payload columns.
             multiplicity = "copies" if kind=="usage" else "1"
-            count_sql = f"""SELECT coalesce(sum({multiplicity}),0),
+            count_sql = f"""{duckdb_settings(scratch)} SELECT coalesce(sum({multiplicity}),0),
                 coalesce(sum({multiplicity}) FILTER (WHERE collection_id%2=0),0)
                 FROM read_parquet({quote(path)})"""
             total,expected = map(int,subprocess.check_output(
@@ -50,7 +57,7 @@ def local_rows(directory, cell, scratch, collection=None, cache_windows=False, e
                 raise ValueError(f"audited source count differs for {cell}/{kind}")
             predicate += (" AND " if predicate else "WHERE ") + "collection_id%2=0"
         loaded = 0
-        sql = f"""SET threads=6; SET memory_limit='12GB'; SET temp_directory={quote(scratch/'spill')};
+        sql = f"""{duckdb_settings(scratch)}
             COPY (SELECT collection_id,{fields}{copies}
                   FROM {source} {predicate}) TO '/dev/stdout' (FORMAT json);"""
         with subprocess.Popen([cli,"-batch","-bail","-c",sql],stdout=subprocess.PIPE,text=True) as proc:

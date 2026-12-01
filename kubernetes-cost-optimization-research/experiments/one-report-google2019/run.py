@@ -469,6 +469,8 @@ def main(argv=None):
     p.add_argument("--configs", type=Path, help="development-only JSON list of policy overrides")
     p.add_argument("--memory-extraction", nargs="+",type=Path,help="audited memory companions for joint CPU sweeps")
     p.add_argument("--memory-fixture", nargs="+",type=Path,help="tagged memory companions for joint fixture sweeps")
+    p.add_argument("--tuning-stage", help="stage label for the development journal")
+    p.add_argument("--paired-reference", action="store_true", help="retain the mixed search reference during a finalist check")
     p.add_argument("--tuning-log",type=Path,help="append one JSON line per configuration")
     p.add_argument("--split", choices=["even", "odd"], help="cell-a tuning evaluation IDs (default even)")
     p.add_argument("--phase",choices=["pilot","confirm"], default="pilot")
@@ -480,14 +482,16 @@ def main(argv=None):
         p.error("--split requires --configs")
     if a.configs and (a.phase != "pilot" or a.input_smoke or a.diagnostics_only or a.manifest):
         p.error("--configs requires development scoring")
-    if (a.memory_extraction or a.memory_fixture or a.tuning_log) and not a.configs:
+    if (a.memory_extraction or a.memory_fixture or a.tuning_log or a.tuning_stage or a.paired_reference) and not a.configs:
         p.error("tuning inputs require --configs")
     if a.configs:
         from tuning import parse_configs, sweep
         configs = json.loads(a.configs.read_text())
         profiles = parse_configs(configs)
         joint = any(len(pair)==2 for pair in profiles)
-        if bool(a.memory_extraction or a.memory_fixture) != joint:
+        if a.paired_reference and PROFILE.name != "cpu":
+            p.error("--paired-reference requires a CPU sweep")
+        if bool(a.memory_extraction or a.memory_fixture) != (joint or a.paired_reference):
             p.error("joint configs require a companion memory input")
         if a.memory_extraction and not a.local_extraction or a.memory_fixture and not a.fixture_input:
             p.error("pair local snapshots with snapshots or fixture shards with fixture shards")

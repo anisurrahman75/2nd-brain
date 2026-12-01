@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 import protocol
 from cell_bundle import publish
-from local_rows import local_rows
+from local_rows import duckdb_settings, local_rows
 from policies import Forecast, score
 from protocol import SCRATCH
 from resources import PROFILE
@@ -23,7 +23,7 @@ from trace import initial, time_at, week
 def snapshot_query(sql,work):
     cli = os.getenv("DUCKDB",Path(__file__).resolve().parents[2]/".state/bin/duckdb")
     return subprocess.check_output([cli,"-batch","-bail","-noheader","-list",":memory:"],
-        input=f"SET threads=6; SET memory_limit='12GB'; SET temp_directory={quote(work/'spill')};"+sql,
+        input=duckdb_settings(work)+sql,
         text=True).strip()
 
 
