@@ -2,7 +2,9 @@
 \subsection{F0 and the candidate grid}
 Let \(H=[t-168,t)\) be the lookback, with time measured in hours. Each observed instance
 \(j\) in hour \(a\) contributes one value \(x_{ja}\), its largest observed
-five-minute mean CPU in that hour. For a target hour \(h\), the calendar distance \(d(h,a)\) is the circular distance in local hours of day divided by 12,
+five-minute mean CPU or its largest five-minute peak memory in that hour,
+depending on the resource. Memory peaks come from
+\texttt{maximum\_usage.memory}. For a target hour \(h\), the calendar distance \(d(h,a)\) is the circular distance in local hours of day divided by 12,
 plus one if exactly one of the two hours falls on a weekend. Give each
 instance-hour weight \(\exp(-d(h,a)/b)\), with bandwidth \(b=1\). For any set of historical hours
 \(S\subseteq H\) and quantile level \(\tau\), \(Q_\tau(h,S)\) is the smallest observed value whose cumulative
@@ -16,19 +18,23 @@ middle pair for even counts. F0 issues hourly values
 \(\max(0,Q_\tau(h,H)+\delta)\). The constant shift preserves the calendar
 profile while allowing for a recent level change.
 
-A grid policy \(\pi=(\tau,K)\) partitions
+A CPU grid policy \(\pi=(\tau,K)\) partitions
 each trace day into \(K\) equal blocks starting at trace midnight.
 Cross four quantiles (0.80, 0.90, 0.95 and 0.99) with one, two
 or four daily blocks. Take the largest
 hourly value in each block and round upward to a multiple of 0.0001
-normalized CPU. Before observing outcomes, archive every candidate, the
+normalized CPU. For memory, cross quantiles 0.95, 0.99, 0.995 and 1.0
+with headroom multipliers 1.0, 1.1 and 1.2. Take the largest hourly forecast
+over a single 168-hour block, multiply by headroom, then round upward to
+0.0001 normalized memory units. This permits at most one adjustment, at issue.
+Before observing outcomes, archive every candidate, the
 cutoff and the issuing method's starting request. Ineligible history
 triggers abstention and retention of the current request.
 
 \subsection{Scoring a closed report}
-For interval piece \(i\), write \(u_i,r_i,\Delta_i\) for measured CPU,
+For interval piece \(i\), write \(u_i,r_i,\Delta_i\) for window mean CPU or peak memory,
 candidate request and observed duration in hours. Within one collection-week,
-reserved CPU-hours and shortfall volume (both in normalized trace units) are
+reserved resource-unit-hours and shortfall volume (both in normalized trace units) are
 \[
  R=\sum_i r_i\Delta_i,\qquad V=\sum_i (u_i-r_i)_+\Delta_i .
 \]
@@ -45,10 +51,15 @@ including the transition from the archived start. Equal adjacent blocks
 contribute zero changes. Every alternative on a given report starts from
 the same issuing learner state.
 
+For memory, a peak above the applicable request marks each overlapping
+instance-hour once. Volume charges peak excess across the measured duration
+of each constant-request piece. Peak timing and duration within the window
+are unknown.
+
 A measurement becomes available at its window end. For the primary outcome
 we let measurements mature, including windows ending just after the final
 cutoff. Split a straddling 300-second window at the cutoff. Each week
-receives its own duration and request for exposure, reserved CPU-hours, frequency,
+receives its own duration and request for exposure, reservation, frequency,
 volume and conditional shortfall magnitude. Each second contributes once. The close-time
 sensitivity scores the same issued schedules using only measurements available
 at close and reports the duration excluded. A late piece can revise an
@@ -59,10 +70,10 @@ subsequent choices remain as issued.
 For each candidate, average development weekly \(f\) and \(c\)
 separately with one vote per eligible collection. P takes the lowest-cost
 policy satisfying the pooled frequency target. Compare exact fractions,
-including pooled and shrunken means, to \(1/20\). Equality is feasible.
+including pooled and shrunken means, to \(1/20\) for CPU or \(1/100\) for memory. Equality is feasible.
 Rounding a displayed percentage has no effect on eligibility. If the pooled feasible set is empty, minimize
 frequency, then cost. Throughout, objective ties favor higher \(\tau\),
-then smaller \(K\). P retains its setting and recomputes F0 every week.
+then fewer CPU blocks or smaller memory headroom. P retains its setting and recomputes F0 every week.
 
 E adapts Shrunken-SAA~\cite{gupta2022pooling} to this discrete constrained
 decision. For either score \(z\in\{f,c\}\) and \(k\) completed eligible
@@ -88,7 +99,7 @@ score the same twelve alternatives from a common starting request. Pooled-refres
 cell at close and issues one shared setting per cell. Each collection counts once, including jobs that later disappear.
 Matched-other substitutes one unrelated collection's vector from the same
 cell and closed week. Both use E's prior, constraint and fallback. The
-matched rule uses log lookback p95 CPU and log observed instance-time from
+matched rule uses log lookback p95 of the resource and log observed instance-time from
 before the feedback week. Standardize with development means and standard
 deviations, omit constant dimensions and minimize squared distance, breaking
 ties by lowest collection ID. Match with replacement and record reuse.
@@ -104,23 +115,27 @@ from each of the nearest three distinct unrelated families, using fewer if
 necessary. Record support and revert to P when no donor qualifies.
 
 The last-week winner sets \(n_0=0\) at update. E-fixedK restricts E to P's
-block count. With that same block count, trackers start at P's quantile and
+CPU block count (or its headroom for memory). With that second axis fixed, trackers start at P's quantile and
 add \(\eta(f_{\rm issued}-\epsilon)\) to their continuous quantile state \(q\).
 Here \(f_{\rm issued}\) is the close-time frequency of the schedule each
 tracker actually issued, and the step size is \(\eta=1\).
-They clip the updated value to \([0.80,0.99]\). Q-cont issues \(q\). Q-grid issues the nearest grid quantile
+They clip the updated value to \([0.80,0.99]\) for CPU or \([0.95,1.0]\) for memory. Q-cont issues \(q\). Q-grid issues the nearest grid quantile
 with midpoint ties upward. Each retains its continuous state and uses its
 own issued frequency.
 
 External references use the same week of history, issue cutoff, starting
 request and exposure. They repeat last week's same-hour median across
 instances, issue a static lookback p95 or p99, or issue a histogram target.
-The VPA-style target uses a 24-hour half-life, time-weighted p90 and 15\%
+For CPU the VPA-style target uses a 24-hour half-life, time-weighted p90 and 15\%
 margin~\cite{kubernetes2026vpa}. The Autopilot-style moving-window target
 uses a 12-hour half-life, load-weighted serving p95, 15\% margin and a
 maximum over the final hour's twelve five-minute cutoffs~\cite{rzadca2020autopilot}.
 The VPA adaptation follows revision \texttt{d0b0456} and omits
 container floors expressed in physical cores. Both produce a flat weekly request in trace units using observed-value bins.
+For memory, the Autopilot-style reference uses the largest lookback peak
+times 1.15. The VPA-style reference takes the decayed 90th percentile of
+24-hour peaks with a 24-hour half-life and the same margin. Same-hour
+repeat provides an hourly descriptive reference for memory.
 The retrospective reference O replays each fixed grid candidate's own path
 and chooses per collection by mean weekly scores across the common interval,
 using P's feasibility and tie rules. O has access to future outcomes and an

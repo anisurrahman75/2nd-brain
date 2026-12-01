@@ -13,24 +13,21 @@
 \author{Anonymous Author(s)}
 \begin{document}
 \begin{abstract}
-At a weekly review, an operator uses a workload report to choose the CPU
-requests to apply over the next seven days. We define scheduling cost as
-reserved CPU-hours (in normalized trace units), divided by a weekly scale
-based on the workload's historical 95th-percentile CPU usage, plus a change cost for each request adjustment.
-Billing is outside scope unless a Kubernetes replay converts reservations
-to billed node-hours. We ask whether a workload's first completed report
-helps the operator choose a better schedule. The report scores twelve
-schedules archived before the week began. The selector combines those
-scores with fleet estimates and chooses the lowest estimated cost subject
-to a shortfall-frequency target. In five held-out Borg cells, we will
-compare next-week reserved CPU-hours against a fixed fleet rule and two
-rules using equally recent peer feedback. Separate bounds govern shortfall
-frequency, shortfall volume and request changes. A matched Kubernetes
-replay will measure service effects under identical offered arrivals.
+At weekly review, an operator can use one completed workload report to
+choose CPU and memory requests for the next seven days. Each resource has
+twelve candidate schedules archived before the week begins. CPU schedules
+follow daily blocks. Memory schedules apply headroom to a weekly forecast
+of window peaks. The selector combines each schedule's observed cost and
+shortfall frequency with fleet estimates. We ask whether this update reduces
+reserved resource-unit-hours within limits on shortfall and request changes.
+We test the fixed fleet rule first for CPU and then for memory in five
+held-out Borg cells. Subsequent comparisons use a refreshed fleet rule and
+a matched unrelated job to test the value of the target's own report.
+Relative prices translate paired reservations into a descriptive combined cost.
 \end{abstract}
 \ccsdesc[500]{Computer systems organization~Cloud computing}
 \ccsdesc[300]{General and reference~Evaluation}
-\keywords{CPU requests, vertical autoscaling, trace replay, data pooling}
+\keywords{CPU and memory requests, vertical autoscaling, trace replay, data pooling}
 \maketitle
 \input{introduction}
 \input{background-and-motivation}

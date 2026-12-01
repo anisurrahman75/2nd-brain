@@ -6,8 +6,18 @@ Figure~\ref{fig:cells} locates the fleet estimate within its cell effects.
 Tables~\ref{tab:methods} and~\ref{tab:sensitivity} distinguish changes in
 policy choice from changes in exposure or donor support. Figure~\ref{fig:equiv} gives the tracker equivalence criterion. The service
 endpoints in Table~\ref{tab:lab} require physical replay.
+The supplementary tuning log will list all development trials, their
+search and check estimates, and the rationale for the frozen choice:
+\todo{tuning log and selected configuration}. Combined costs for
+$\rho=0.25,0.5,1,2$, including the headline at $0.5$: \todo{result}.
+For the OOM proxy, report eligible, excluded and event counts for the
+high and below-assignment groups, both event fractions and their
+difference: \todo{result}. For the cache sensitivity, report invalid or
+missing windows, measured duration, coverage, unmatched jobs and paired
+changes in reservation and shortfall: \todo{result}.
+
 \begin{table*}[t]
-\caption{Event-only eligibility diagnostics by cell. The day-7 issue is a
+\caption{Legacy CPU event-only eligibility diagnostics by cell. The day-7 issue is a
 separate lookback. The day-14 issue, day-21 close and day-28 survival form
 the sequential funnel. Scaling and priority each partition the day-21
 reports. The scaling-change row overlaps the mode counts.}\label{tab:funnel}
@@ -19,7 +29,7 @@ The offline funnel substitutes event-defined running time for usage:
 history requires some running time on each lookback day, and a report
 can close with any running time in the outcome week. These counts bound
 the candidate population from above. Measured coverage, positive lookback
-p95, paired exposure and integrated CPU are \pending{}. We will replace
+p95, paired exposure and resource-specific integrals are \pending{}. We will replace
 the proxies after joining usage and applying the 90\% coverage rule.
 
 The latest recorded scaling mode through day~21 identifies the source of
@@ -37,7 +47,7 @@ Input audit & Count & Time affected (h) \\ \midrule
 Unknown running state & \pending{} & \pending{} \\
 Heterogeneous / unknown initial request & \pending{} & \pending{} \\
 Duplicate rows / conflicting overlaps & \pending{} & \pending{} \\
-Nonstandard windows / invalid CPU & \pending{} & \pending{} \\
+Nonstandard windows / invalid resource usage & \pending{} & \pending{} \\
 Machine or episode mismatch & \pending{} & \pending{} \\
 Insufficient coverage / missing day & \pending{} & \pending{} \\
 Joined time before / after reconciliation & \pending{} & \pending{} \\
@@ -45,7 +55,7 @@ Joined time before / after reconciliation & \pending{} & \pending{} \\
 \end{table*}
 
 \begin{table*}[t]
-\caption{Isolated pilot decision. For switch rates the denominator is eligible updated jobs. The pilot includes even-ID development and odd-ID evaluation jobs. The precision row reports minimum detectable reduction in reserved CPU-hours and attainable widths for the three harm bounds. Check cold-start equality separately in confirmation.}\label{tab:pilot}
+\caption{Isolated pilot decision. For switch rates the denominator is eligible updated jobs. The pilot includes even-ID development and odd-ID evaluation jobs. The precision row reports per-resource minimum detectable reduction in reservation and attainable widths for the three harm bounds. Check cold-start equality separately in confirmation.}\label{tab:pilot}
 \centering\small
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}c@{}}\toprule
 Cell-a diagnostic & Value \\ \midrule
@@ -56,7 +66,7 @@ E vs. P: policy / schedule switch fractions & \pending{} \\
 E vs. refresh: policy / schedule switch fractions & \pending{} \\
 E vs. matched: policy / schedule switch fractions & \pending{} \\
 Paired reduction / frequency / volume / changes & \pending{} \\
-Detectable CPU-hour reduction / harm precision & \pending{} \\
+Detectable reservation reduction / harm precision & \pending{} \\
 Largest-job contribution / donor reuse and distance & \pending{} \\
 Cold-start policy / schedule mismatches & \pending{} \\
 Dated freeze or scope revision & \pending{} \\
@@ -64,17 +74,20 @@ Dated freeze or scope revision & \pending{} \\
 \end{table*}
 
 \begin{table*}[t]
-\caption{Ordered tests after one report, days 21--28. Reserved CPU-hour entries are percent reduction with a two-sided 95\% interval. Each harm entry gives the estimate and one-sided upper 95\% bound. Frequency is in percentage points, volume in normalized CPU-hours per observed instance-hour and changes per collection-week. The primary point target is 5\%. Every row requires a positive lower bound on the reduction. Subsequent rows are descriptive after the first unsuccessful gate.}\label{tab:primary}
+\caption{Ordered tests after one report, days 21--28. Resource-specific reservation entries are percent reduction with a two-sided 95\% interval. Each harm entry gives the estimate and one-sided upper 95\% bound. Frequency is in percentage points, volume in normalized resource-unit-hours per observed instance-hour and changes per collection-week. Both E versus P rows require a 5\% point reduction. Frequency margins are 1 point for CPU and 0.2 points for memory. Every row requires a positive lower bound on the reduction. After a failed or inconclusive gate, later decisions are \texttt{not\_reached}.}\label{tab:primary}
 \centering\small
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccccc@{}}\toprule
-E versus & Reduction [CI] & $100(F_E-F_Y)$ & $W_E-1.10W_Y$ & $M_E-M_Y$ & Undefined draws & Joint gate \\ \midrule
-P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Pooled-refresh & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Matched-other & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+Resource, E versus & Reduction [CI] & $100(F_E-F_Y)$ & $W_E-1.10W_Y$ & $M_E-M_Y$ & Undefined draws & Joint gate \\ \midrule
+CPU, P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+Memory, P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+CPU, pooled-refresh & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+CPU, matched-other & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+Memory, pooled-refresh & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+Memory, matched-other & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 \bottomrule\end{tabular*}
 \par\smallskip
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccc@{}}\toprule
-Method & Achieved frequency & Standardized volume & Mean changes & Conditional p95 shortfall \\ \midrule
+Method (per resource) & Achieved frequency & Standardized volume & Mean changes & Conditional p95 shortfall \\ \midrule
 E & \pending{} & \pending{} & \pending{} & \pending{} \\
 P & \pending{} & \pending{} & \pending{} & \pending{} \\
 Pooled-refresh & \pending{} & \pending{} & \pending{} & \pending{} \\
@@ -83,10 +96,10 @@ Matched-other & \pending{} & \pending{} & \pending{} & \pending{} \\
 \end{table*}
 
 \begin{table*}[t]
-\caption{Paired denominators and integrated totals by confirmatory cell. Each reserved CPU-hour and shortfall volume entry will list E, P, pooled-refresh and matched-other in that order. Publish undefined-draw counts by comparator and cell.}\label{tab:cells}
+\caption{Paired denominators and integrated totals by confirmatory cell, reported separately for CPU and memory. Each reservation and shortfall volume entry will list E, P, pooled-refresh and matched-other in that order. Publish undefined-draw counts by comparator and cell.}\label{tab:cells}
 \centering\small
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccccc@{}}\toprule
-Cell & Jobs & Observed hours & Exposure share & Reserved CPU (unit-h) & Shortfall (unit-h) & Undefined draws \\ \midrule
+Cell & Jobs & Observed hours & Exposure share & Reserved (unit-h) & Shortfall (unit-h) & Undefined draws \\ \midrule
 d & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 e & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 f & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\

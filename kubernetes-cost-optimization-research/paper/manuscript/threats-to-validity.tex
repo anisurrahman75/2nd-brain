@@ -4,7 +4,7 @@ The May 2019 Borg trace favors long-running jobs in this study. A job must
 supply a lookback, close a report and survive the post-update week to
 contribute a paired outcome. Requiring a common initial request also
 excludes jobs whose running replicas have different requests. We will
-report the jobs and CPU exposure lost at each step. Five-minute means
+report the jobs and resource-specific exposure lost at each step. Five-minute CPU means
 smooth short bursts, and gaps around eviction or migration can hide a
 shortfall entirely. We will reconcile running and observed duration and
 repeat the frequency analysis on fully observed hours. The close-time sensitivity measures the effect
@@ -21,7 +21,7 @@ blocks from 00:00 PDT on May 1 for every cell. These cut through local civil
 days at different hours. Local calendar features and the common-PDT
 sensitivity use the same issue and block boundaries.
 
-Alloc-instance usage already includes its children. The event-only funnel omits nested tasks. The planned usage join includes their task records and excludes aggregate alloc records to avoid double counting. For prior executions we pool by cell, user and logical name.
+Alloc-instance usage already includes its children. The primary cohort excludes nested tasks. A separate sensitivity can include their task records while excluding aggregate alloc records to avoid double counting. For prior executions we pool by cell, user and logical name.
 We never join hashes across cells because their cross-cell scope is
 undocumented. A logical name can merge distinct programs or split repeated runs.
 

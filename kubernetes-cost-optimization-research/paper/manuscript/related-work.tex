@@ -24,7 +24,7 @@ our weekly adaptations.
 \caption{Evidence available when each method makes its decision. Horizon
 describes how far ahead it acts or when it revises the decision. Own history
 includes target profiling or feedback as indicated. Frozen schedule asks
-whether the method commits a week of CPU requests before observing usage
+whether the method commits a week of requests before observing usage
 in that week. The freshness control substitutes another workload's report
 from the same closed week. A dash means the cited design does not describe
 that feature.}
@@ -55,7 +55,7 @@ CaaSPER~\cite{pavlenko2024caasper} & Database CPU & Online resize & Usage and th
 Karasu~\cite{scheinert2023karasu} & Cluster size and type & Per run & Target trials & Other workload runs & --- & --- \\
 Xue et al.~\cite{xue2022autoscaling} & Instance count & Online scaling & Service history & Cross-service training & --- & --- \\
 \midrule
-This protocol & CPU requests per block & Week ahead & One closed report & Fleet prior and peer reports & Yes & Same-week controls \\
+This protocol & CPU and memory requests & Week ahead & One closed report & Fleet prior and peer reports & Yes & Same-week controls \\
 \bottomrule
 \end{tabular}
 \end{table*}

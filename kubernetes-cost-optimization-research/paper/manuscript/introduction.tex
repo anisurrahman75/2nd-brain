@@ -7,10 +7,10 @@ can follow the peaks at the cost of more request changes. The report lets
 the operator compare these choices before committing to a week of changes.
 
 \emph{After one completed report, does using the job's own outcomes reduce
-next-week reserved CPU-hours within limits on shortfall and request changes?
+next-week CPU and memory reservations within limits on shortfall and request changes?
 Would equally recent feedback from other jobs yield the same benefit?}
 
-Every primary selector sees the target's latest week of CPU measurements and uses
+Every primary selector sees the target's latest week of measurements for its resource and uses
 the same forecaster. What varies is whose record of past sizing decisions
 determines the rule applied to that forecast. Autopilot already scores
 alternative resource limits from job history~\cite{rzadca2020autopilot}.
@@ -19,15 +19,15 @@ review where the operator could use it.
 
 We contribute a decision rule and two experiments.
 \begin{itemize}
-\item A weekly decision rule archives twelve candidate schedules before
+\item A weekly decision rule archives twelve candidate schedules per resource before
 their outcomes are known. At review it combines each candidate's observed
 cost and shortfall frequency with fleet estimates to select the next
 schedule.
 \item A paired trace protocol starts each job under the same fleet-selected
-rule. It compares the own-report update first with that fixed rule, then
-with a same-week cell average and a matched unrelated job's report. A
-personalization claim requires a reduction in reserved CPU-hours and acceptable harms at
-each step.
+rule per resource. The first two tests compare the own-report update with
+that fixed rule for CPU and then memory. Subsequent tests substitute
+same-week peer feedback, first for CPU and then for memory. Both peer
+comparisons must pass to support personalization for that resource.
 \item A matched Kubernetes replay design tests the service consequences of
 enacting the schedules. Identical offered arrivals under two CPU-limit
 settings allow throughput, tail latency and resize delays to be measured

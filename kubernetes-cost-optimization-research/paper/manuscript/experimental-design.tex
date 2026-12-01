@@ -7,26 +7,26 @@ verified each downloaded shard from the public per-cell buckets against its list
 and recorded its source size, digest and row count. The copy retains complete
 collection events. For instance events it omits placement constraints and
 flattens requests. The usage projection selects window bounds, instance and
-allocation keys, CPU measurements and sampling rate. The pre-filter removes
-instance rows for collections whose last event is terminal less than six days
-after their first positive event time, clipped to trace start. Such a span cannot touch all seven lookback days.
-Usage extraction further restricts rows to the cell's candidate IDs.
+allocation keys, mean CPU, peak and mean memory, assignment, page cache and
+sampling rate. Replay uses \texttt{resource\_request.memory} as the recorded
+memory request. Mean memory supports population integrals. Audit coverage
+and eligibility separately for each resource.
 
-The offline funnel counts alloc sets separately and reconstructs running
-time and active requests only for job tasks with an explicit zero
-allocation ID. The planned usage join also includes job tasks inside allocs, labels membership and excludes alloc-set records to avoid double counting. Preserve the vertical-scaling
-mode known at issue, including unknown. Use cell, collection ID and
-instance index to track an instance across event-defined running episodes.
-Recover effective CPU requests from request-bearing events by cutoff.
+The primary cohort contains job tasks with explicit zero allocation ID.
+Report alloc members separately and exclude aggregate alloc-set records.
+Preserve the vertical-scaling mode known at issue, including unknown.
+Use cell, collection ID and instance index to track an instance across
+event-defined running episodes. Recover the effective request for each
+resource from request-bearing events by cutoff.
 Missing-event flags and conflicting tied updates yield unknown state.
 At the first issue require at least one running instance and identical
 known requests across all running instances.
 
 Join usage to running episodes on instance identity, machine and interval.
-Keep measured zeros, remove invalid or null CPU, deduplicate identical rows
+Keep measured zeros, remove invalid or null observations for the resource, deduplicate identical rows
 and quarantine conflicting overlaps. Accept primary five-minute intervals
 wholly inside an episode, splitting duration at hours and block boundaries
-with the same interval mean on each piece. Coverage divides the union of
+with the same window mean (CPU) or peak (memory) on each piece. Coverage divides the union of
 valid observed time by reconstructed running time. Report unknown running
 time separately. Require at least 90\% coverage in lookback and outcome
 separately, positive scale and an observation on each historical trace day.
@@ -50,18 +50,31 @@ and weekend in America/New\_York for a/c/d, America/Chicago for b/f,
 Europe/Helsinki for e, Asia/Singapore for g and Europe/Brussels for h.
 A common-PDT sensitivity changes only the calendar features.
 
-Cell a alone supplies pilot outcomes. For the internal rehearsal split its
-jobs by stable ID parity into provisional development and pilot cohorts.
-Retain the production issue clock. Use the pilot to estimate detectable
-reduction in reserved CPU-hours and precision on each harm, inspect feasibility crossings
-and determine whether rounding leaves meaningful choices. If precision or
-schedule diversity is inadequate, narrow the claim or revise the design
-here. Record the reason for each pilot revision. Date and freeze the register, population rules, extraction, code and
-analysis before inspecting confirmatory policy outcomes. Prior to freeze
-use the input-only diagnostic path in a fresh directory. It counts jobs,
-exposure, exclusions, eligible donors and distinct candidate schedules
-from lookback inputs. Keep issued-policy scores, counterfactual rankings,
-switches and gate decisions sealed.
+Search on even collection IDs in cell a. Check finalists on odd IDs in a,
+then on cells b--c to assess transfer and choose the configuration. Inspect
+pilot precision, feasibility crossings and distinct rounded schedules.
+Candidate designs include hourly CPU, per-instance requests, 84- or 24-hour
+memory blocks, cache-adjusted memory forecasts, user or logical-name priors,
+and joint CPU--memory selection under both shortfall constraints.
+
+Search schedule grids first, followed by targets and change penalties,
+shrinkage and tracker settings, then forecaster settings. Keep the top five
+per stage. Fit registered P once per resource and training split. Fix the
+scored day-21 collection-weeks with known original requests before the sweep.
+Among trials meeting harm bounds against P and both freshness controls,
+minimize absolute reserved unit-hours. A joint sweep compares all entries
+on the intersection of the registered resource cohorts at $\rho=0.5$.
+Charge unscorable weeks and inactive resources to registered P, both resources
+if a joint trial cannot score either. Score memory schedules on all matured
+registered peaks, including windows missing cache. Prefer a simpler design
+if the check gain falls below half the search gain. Retain the registered
+selector as an ablation if the selected design differs.
+
+Report every trial in the supplementary tuning log with its UTC date,
+settings, split, input and code digests, exposure, fallbacks, estimates and
+bounds. Bind the selected configuration, both pilots and audits, cohort rules,
+code and analysis to one dated freeze. Keep d--h sealed until then and run
+confirmation once.
 
 Before scoring confirmation reconcile the complete b--h input against an
 independent manifest of source row counts for each cell and all three
@@ -79,15 +92,16 @@ at that cutoff. It must identify temporal overlap and report separately,
 including any alternative prior strengths or tracker step sizes.
 
 \subsection{Estimands and decisions}
-Within each confirmatory cell \(g\), sum reserved CPU-hours over paired jobs.
-For method \(X\) and comparator \(Y\) define reduction in reserved CPU-hours as
+For each resource, compute the following contrasts separately.
+Within each confirmatory cell \(g\), sum reserved unit-hours over paired jobs.
+For method \(X\) and comparator \(Y\) define reduction in reserved unit-hours as
 \[
  D(X,Y)=1-\tfrac15\sum_{g\in\mathcal{G}}
                    R_{X,g}/R_{Y,g}.
 \]
-Here \(R_{X,g}\) is the total reserved CPU-hours of method \(X\) in cell \(g\), and \(\mathcal{G}=\{\mathrm{d,e,f,g,h}\}\). Each cell has equal weight, while jobs within a cell contribute their
-reserved CPU-hours. For the equal-collection alternative, average individual
-reductions over jobs with positive comparator reserved CPU-hours and report their
+Here \(R_{X,g}\) is the total reserved unit-hours of method \(X\) in cell \(g\), and \(\mathcal{G}=\{\mathrm{d,e,f,g,h}\}\). Each cell has equal weight, while jobs within a cell contribute their
+reserved unit-hours. For the equal-collection alternative, average individual
+reductions over jobs with positive comparator reserved unit-hours and report their
 count. Also report exposure shares,
 cell effects and leave-one-cell-out range. Within each cell compute frequency
 from total affected and observed instance-hour counts, volume per observed
@@ -96,20 +110,23 @@ instance-time, and mean changes per collection-week. Denote their equal-cell mea
 Use 10,000 paired percentile bootstrap draws with seed 20261124, sampling
 collections within fixed cells and retaining their entire method vectors.
 Recompute ratios and contrasts in every draw. If a cell has no paired
-jobs or its comparator reserved CPU-hours are zero, the equal-cell ratio is undefined.
+jobs or its comparator reserved unit-hours are zero, the equal-cell ratio is undefined.
 An undefined observed ratio or even one undefined bootstrap ratio makes the
-reserved CPU-hour reduction interval and joint gate inconclusive. Report affected draws by cell
+reserved unit-hour reduction interval and joint gate inconclusive. Report affected draws by cell
 and retain defined harm estimates and bounds. Never discard undefined draws
 or reweight the remaining cells. Primary success requires
 \(D(E,P)\geq0.05\) and a positive lower two-sided 95\% endpoint. The 95th bootstrap percentiles of \(F_E-F_P\), \(W_E-1.10W_P\)
-and \(M_E-M_P\) must be at most 0.01, zero and one, respectively. These are operator tradeoffs. Intervals
+and \(M_E-M_P\) must be at most 0.01 (CPU) or 0.002 (memory), zero and one, respectively. These are operator tradeoffs. Intervals
 too wide to resolve them yield an inconclusive decision.
 
-Only after primary success test E against pooled-refresh, then matched-other.
-Each requires a positive lower two-sided 95\% endpoint for the reduction in reserved CPU-hours and the
+Test CPU E versus P, then memory E versus P. Next test CPU E versus
+pooled-refresh and then matched-other, followed by memory E versus
+pooled-refresh and then matched-other.
+Each requires a positive lower two-sided 95\% endpoint for the reduction in reserved unit-hours and the
 same three harm gates relative to that comparator. The 5\% point
 target applies only to E versus P. Stop confirmatory testing
-at the first failed gate. Examine shrinkage, block-count choice and grid
+at the first failed or inconclusive gate. Mark all later decisions
+\texttt{not\_reached} and publish their descriptive estimates and bounds. Examine shrinkage, block-count choice and grid
 rounding through the ablations. For descriptive Q-grid versus E equivalence,
 the entire two-sided 95\% interval for their difference in reductions
 relative to P, \(100[D(\text{Q-grid},P)-D(E,P)]\), must lie within the
@@ -125,9 +142,33 @@ unstable ratios suppressed. A traffic extension would require aligned
 observations and a traffic-to-CPU mapping fit before issue. Compare it
 against the same seasonal forecast and recent-level adjustment. Longer
 collector histories could support additional weekly or independently frozen
-calendar-month reports. Memory sizing remains exploratory.
+calendar-month reports.
 
-\subsection{Matched service replay}
+\subsection{Descriptive cost and memory analyses}
+On common exposure, combine reserved unit-hours as
+$R_{\rm CPU}+\rho R_{\rm memory}$. Here $\rho$ is the price of one
+normalized memory unit-hour relative to one normalized CPU unit-hour.
+Report 0.25, 0.5, 1 and 2, with 0.5 fixed as the headline. Borg normalization
+obscures the physical machine shape. Reference shape and published CPU and
+memory prices: \textit{TODO-verify}. Combined cost is descriptive.
+
+For an out-of-memory (OOM) proxy, index each contiguous running episode
+by its first accepted five-minute window with a valid peak and positive
+assignment. Group episodes by whether the peak reaches the assignment
+in that row. Link transitions by cell, collection, instance, machine
+and episode. Count the first terminal transition if it is FAIL or KILL
+within five minutes after window end, including both endpoints. A competing
+termination closes follow-up. Exclude ambiguous, missing or unknown
+transitions and follow-up cut short by a gap or the trace boundary.
+Compare event fractions per eligible episode. The association describes
+recorded assignments; FAIL and KILL have multiple causes.
+
+Pair peak and cache from the same instance and window. On identical
+finite, nonnegative pairs, replay both peak and $\max(0,\mathrm{peak}-
+\mathrm{cache})$. Recompute coverage in both arms. The adjusted quantity
+approximates non-cache use because the cache sample can miss the peak instant.
+
+\subsection{Matched CPU service replay}
 Replay identical offered arrivals for selected P, Q-grid and E schedules on kind. Freeze the selected collection-week, offered-load profile and cores per
 normalized unit before comparing outcomes. Multiply by that factor and round
 up to one millicore. Pin replicas, node capacity, background stress and

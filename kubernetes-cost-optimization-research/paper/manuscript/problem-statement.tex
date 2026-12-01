@@ -6,12 +6,12 @@ Replica counts, placements and arrivals follow the observed trace. The
 initial request must be known and common across the running instances.
 At later issues each method inherits its own final request.
 
-A policy selects an upper usage quantile and the number of daily blocks.
+A CPU policy selects an upper usage quantile and the number of daily blocks.
+A memory policy selects a peak-memory quantile and weekly headroom.
 The operator seeks the schedule with the lowest estimated cost among those
-with estimated shortfall frequency at most \(\epsilon=0.05\). An observed
+with estimated shortfall frequency at most \(\epsilon=0.05\) for CPU or \(0.01\) for memory. An observed
 instance-hour has a shortfall if usage exceeds the request at least once.
-We also measure shortfall volume to distinguish brief excursions from
-sustained deficits, and count the request changes the operator would enact.
+We also measure the magnitude of excess usage weighted by window duration, and count the request changes the operator would enact.
 
 Write \(k\) for the number of eligible reports closed for the target before
 the decision. Our primary comparison concerns \(k=1\). At \(k=0\) the

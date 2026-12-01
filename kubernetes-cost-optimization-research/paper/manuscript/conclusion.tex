@@ -1,9 +1,9 @@
 \section{Conclusion}
-At the second weekly issue, an operator can use the first closed report to
-revise the job's sizing rule. The primary test asks whether this update
-reduces reserved CPU-hours by at least 5\% against the fixed fleet rule,
-with a positive lower confidence bound and acceptable shortfall and change
-counts. Only a further reduction against both same-week controls within
-the harm bounds would support using the job's own report. All three tests
-concern one week in five cells. The matched replay addresses what the
-operator would observe when the requests take effect.
+The first closed report lets an operator compare twelve sizing decisions on
+the same observed workload. The two primary tests ask whether using that
+report reduces next-week reservation by at least 5\% within each resource's
+harm limits. Only subsequent comparisons with equally recent peer reports
+can support a personalization claim. The six ordered decisions concern one
+post-update week in five cells. Memory peaks measure exposure to a request
+shortfall. The terminal-event analysis describes risk under recorded assignments,
+and the matched CPU service replay requires separate measurements.
